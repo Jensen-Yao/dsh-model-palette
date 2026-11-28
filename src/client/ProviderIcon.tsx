@@ -164,11 +164,13 @@ interface ProviderIconProps {
   size?: number
   /** Render with the brand accent instead of currentColor. */
   colored?: boolean
+  /** Explicit accent; wins over `colored` so a provider's resolved colour is used. */
+  color?: string
 }
 
-export function ProviderIcon({ id, size = 20, colored = false }: ProviderIconProps): JSX.Element {
+export function ProviderIcon({ id, size = 20, colored = false, color: accent }: ProviderIconProps): JSX.Element {
   const glyph = GLYPHS[id] ?? GLYPHS.generic
-  const color = colored === true ? BRAND_COLORS[id] : undefined
+  const color = accent ?? (colored === true ? BRAND_COLORS[id] : undefined)
   return (
     <svg
       width={size}

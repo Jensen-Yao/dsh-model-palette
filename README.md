@@ -88,6 +88,7 @@ Free sync retains configured models when OpenRouter returns an empty compatible 
 - Renders in a document-level dialog independent from the composer layout
 - One unified fuzzy search over model names, model IDs, provider names, and provider IDs
 - Arrow-key navigation and Enter to select
+- Every row carries its provider's colour; providers that host the same model name are guaranteed distinct hues
 
 </td>
 <td width="50%">
@@ -109,6 +110,8 @@ Free sync retains configured models when OpenRouter returns an empty compatible 
 - Current model always pinned at the top
 - Dedicated **Favorites only** and **Recent models** quick filters
 - Persisted in `localStorage` across sessions
+- **Group same model** folds one model's provider routes into a single row; expand it to pick a route, and pin a **preferred** route per model
+- Provider status in the rail: missing credential, catalog failure, or the provider in use
 
 </td>
 <td width="50%">

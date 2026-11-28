@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import type { PointerEvent as ReactPointerEvent } from 'react'
+import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Fragment } from 'react'
 import { ConfigPanel } from './ConfigPanel.tsx'
@@ -10,14 +10,19 @@ import { fetchFreeModelSnapshot, pruneFreeModelCatalog, refreshFreeModelCatalog,
 import type { RankOptions } from './model.ts'
 import { RelayPanel } from './RelayPanel.tsx'
 import { choiceKey, currentChoice, flattenChoices, FREE_LANE_PROVIDER_ID, groupChoicesByProvider, isFreeChoice, mergeFreeLaneGroup, providerHasFreeModels, pushRecent, rankChoices, toggleFavorite, type FreeLaneSnapshot } from './model.ts'
+import { groupChoicesByFamily, togglePreferred, type ModelFamily, type PreferredRoutes } from './model-family.ts'
+import { resolveProviderStatus, withCatalogFailures, type ProviderStatus } from './provider-status.ts'
 import { formatTokenCount, REASONING_LEVELS } from './model-config.ts'
 import { ProviderIcon } from './ProviderIcon.tsx'
+import { buildProviderAccents, providerAccent } from './provider-accent.ts'
 import { providerMeta } from './provider-catalog.ts'
 import { ensureSelectionCompatibility, ensureSelectionReasoning, mayNeedReasoningCompatibility } from './selection-compatibility.ts'
 import type { CatalogGroup, ModelChoice, PaletteProps, Selection } from './types.ts'
 
 const FAVORITES_KEY = 'dsh-model-palette:favorites:v1'
 const RECENTS_KEY = 'dsh-model-palette:recents:v1'
+const PREFERENCES_KEY = 'dsh-model-palette:preferred-routes:v1'
+const FAMILY_MODE_KEY = 'dsh-model-palette:family-mode:v1'
 const RAIL_WIDTH_KEY = 'dsh-model-palette:rail-width:v1'
 const RAIL_WIDTH_DEFAULT = 236
 const RAIL_WIDTH_MIN = 180
@@ -75,6 +80,40 @@ function useStoredList(key: string): [string[], (next: string[]) => void] {
     writeStoredList(key, next)
   }
   return [values, update]
+}
+
+function readStoredRecord(key: string): Record<string, string> {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(key) ?? '{}')
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const entries = Object.entries(parsed as Record<string, unknown>)
+      .filter((entry): entry is [string, string] => typeof entry[1] === 'string')
+    return Object.fromEntries(entries)
+  } catch (error) {
+    console.warn(`[dsh-model-palette] ignored invalid ${key}`, error)
+    return {}
+  }
+}
+
+function useStoredRecord(key: string): [Record<string, string>, (next: Record<string, string>) => void] {
+  const [values, setValues] = useState<Record<string, string>>(() => readStoredRecord(key))
+  const update = (next: Record<string, string>) => {
+    setValues(next)
+    try {
+      localStorage.setItem(key, JSON.stringify(next))
+    } catch (error) {
+      console.warn(`[dsh-model-palette] failed to persist ${key}`, error)
+    }
+  }
+  return [values, update]
+}
+
+function readFamilyMode(): boolean {
+  try {
+    return localStorage.getItem(FAMILY_MODE_KEY) !== 'off'
+  } catch {
+    return true
+  }
 }
 
 function messageOf(error: unknown): string {
@@ -295,6 +334,10 @@ export function ModelPalette({ locked, available, directory, load, select, api, 
       : { ...rawSnapshot, groups: mergeFreeLaneGroup(rawSnapshot.groups, freeLane) }
   ), [rawSnapshot, freeLane])
   const choices = useMemo(() => flattenChoices(snapshot.groups), [snapshot.groups])
+  // Provider accents are resolved across the whole catalog so a row keeps its
+  // colour while filtering, and so two providers sharing a model name differ.
+  const accents = useMemo(() => buildProviderAccents(choices.map(choice => choice.provider.id)), [choices])
+  const accentOf = useCallback((id: string) => accents.get(id)?.color ?? providerAccent(id).color, [accents])
   const current = currentChoice(choices, snapshot.current)
   const freeLaneGroup = snapshot.groups.find(group => group.id === FREE_LANE_PROVIDER_ID)
   const [open, setOpen] = useState(false)
@@ -308,6 +351,10 @@ export function ModelPalette({ locked, available, directory, load, select, api, 
   const [resultLimit, setResultLimit] = useState(RESULT_PAGE_SIZE)
   const [favorites, setFavorites] = useStoredList(FAVORITES_KEY)
   const [recents, setRecents] = useStoredList(RECENTS_KEY)
+  const [preferred, setPreferred] = useStoredRecord(PREFERENCES_KEY)
+  const [familyMode, setFamilyMode] = useState(readFamilyMode)
+  const [expandedFamilies, setExpandedFamilies] = useState<ReadonlySet<string>>(() => new Set())
+  const [credentialStatus, setCredentialStatus] = useState<Record<string, ProviderStatus>>({})
   const [error, setError] = useState<string | null>(null)
   const [selectionBusy, setSelectionBusy] = useState(false)
   const selectingRef = useRef(false)
@@ -427,6 +474,14 @@ export function ModelPalette({ locked, available, directory, load, select, api, 
       return next
     })
   }
+  const toggleFamily = (key: string) => {
+    setExpandedFamilies(current => {
+      const next = new Set(current)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
 
   const providers = useMemo(() => {
     const currentProvider = snapshot.current?.provider
@@ -449,21 +504,50 @@ export function ModelPalette({ locked, available, directory, load, select, api, 
     current: snapshot.current,
     quickFilter, capability, sort,
   }), [choices, query, providerId, favorites, recents, snapshot.current, quickFilter, capability, sort])
+  // Browsing the whole catalog can fold routes of the same model together; a
+  // provider filter already narrows to one route set, so it keeps the flat list.
+  const familyView = familyMode && providerId === null && results.length > 1
+  const families = useMemo(() => (
+    familyView ? groupChoicesByFamily(results, preferred, snapshot.current) : null
+  ), [familyView, results, preferred, snapshot.current])
   // Unfiltered browsing of a large catalog groups rows by provider so the list
   // stays scannable; searching, filtering, or name sorting falls back to a flat list.
   const grouped = useMemo(() => (
-    query === '' && providerId === null && quickFilter === 'all' && sort !== 'name' && results.length > 1
-      ? groupChoicesByProvider(results, snapshot.current?.provider)
-      : null
-  ), [query, providerId, quickFilter, sort, results, snapshot.current?.provider])
-  const rows = useMemo(() => grouped === null
-    ? results
-    : grouped.filter(group => !collapsedGroups.has(group.provider.id)).flatMap(group => group.choices),
-  [grouped, results, collapsedGroups])
+    families !== null
+      ? null
+      : query === '' && providerId === null && quickFilter === 'all' && sort !== 'name' && results.length > 1
+        ? groupChoicesByProvider(results, snapshot.current?.provider)
+        : null
+  ), [families, query, providerId, quickFilter, sort, results, snapshot.current?.provider])
+  /** Folded families show only their preferred/first route until expanded. */
+  const collapsedFamilyChoices = (family: ModelFamily): ModelChoice[] => (
+    family.providerCount > 1 && !expandedFamilies.has(family.key) ? family.choices.slice(0, 1) : family.choices
+  )
+  const rows = useMemo(() => {
+    if (families !== null) return families.flatMap(collapsedFamilyChoices)
+    if (grouped === null) return results
+    return grouped.filter(group => !collapsedGroups.has(group.provider.id)).flatMap(group => group.choices)
+  }, [families, grouped, results, collapsedGroups, expandedFamilies])
   // Group headers stay rendered even when collapsed (they carry the expand
   // control), so a collapsed group can always be found and reopened.
-  type ResultItem = { kind: 'header'; group: NonNullable<typeof grouped>[number] } | { kind: 'choice'; choice: ModelChoice }
+  type ResultItem =
+    | { kind: 'header'; group: NonNullable<typeof grouped>[number] }
+    | { kind: 'family'; family: ModelFamily }
+    | { kind: 'choice'; choice: ModelChoice; family?: ModelFamily }
   const renderItems = useMemo<Array<ResultItem>>(() => {
+    if (families !== null) {
+      const items: Array<ResultItem> = []
+      for (const family of families) {
+        if (family.providerCount < 2) {
+          for (const choice of family.choices) items.push({ kind: 'choice', choice })
+          continue
+        }
+        const expanded = expandedFamilies.has(family.key)
+        if (expanded) items.push({ kind: 'family', family })
+        for (const choice of collapsedFamilyChoices(family)) items.push({ kind: 'choice', choice, family })
+      }
+      return items
+    }
     if (grouped === null) return results.map(choice => ({ kind: 'choice', choice }) as ResultItem)
     const items: Array<ResultItem> = []
     for (const group of grouped) {
@@ -473,7 +557,7 @@ export function ModelPalette({ locked, available, directory, load, select, api, 
       }
     }
     return items
-  }, [grouped, results, collapsedGroups])
+  }, [families, grouped, results, collapsedGroups, expandedFamilies])
   const choiceBudget = Math.max(resultLimit, cursor + 1)
   const displayedItems = useMemo(() => {
     const items: Array<ResultItem> = []
@@ -715,6 +799,25 @@ export function ModelPalette({ locked, available, directory, load, select, api, 
     return () => origin?.focus()
   }, [open])
 
+  // Rail status: one settings + one credentials read per open, never a key value.
+  useEffect(() => {
+    if (!open) return
+    let cancelled = false
+    void resolveProviderStatus(api)
+      .then((status) => { if (!cancelled) setCredentialStatus(status) })
+      .catch((cause) => { console.warn('[dsh-model-palette] provider status unavailable', cause) })
+    return () => { cancelled = true }
+  }, [open, api])
+
+  useEffect(() => {
+    try { localStorage.setItem(FAMILY_MODE_KEY, familyMode ? 'on' : 'off') } catch { /* storage unavailable */ }
+  }, [familyMode])
+
+  const providerStatus = useMemo(
+    () => withCatalogFailures(credentialStatus, snapshot.failures),
+    [credentialStatus, snapshot.failures],
+  )
+
   return (
     <div className="dmp-launcher">
       <button
@@ -803,6 +906,13 @@ export function ModelPalette({ locked, available, directory, load, select, api, 
                 </select>
               </label>
               {hasFilters && <button type="button" className="dmp-reset-filters" onClick={resetFilters}>{t('palette.resetFilters')}</button>}
+              <button
+                type="button"
+                className={`dmp-family-mode${familyMode ? ' is-on' : ''}`}
+                aria-pressed={familyMode}
+                title={t('palette.familyModeHint')}
+                onClick={() => setFamilyMode(current => !current)}
+              >{t('palette.familyMode')}</button>
               <span role="status">{t('palette.resultCount', { count: rows.length })}</span>
             </div>}
 
@@ -885,7 +995,7 @@ export function ModelPalette({ locked, available, directory, load, select, api, 
                       onClick={() => { if (changeView('models')) { setProviderId(FREE_LANE_PROVIDER_ID); setQuickFilter('all') } }}
                       title={t('palette.freeLaneHint')}
                     >
-                      <span className="dmp-rail-icon"><ProviderIcon id="free" size={14} colored /></span>
+                      <span className="dmp-rail-icon"><ProviderIcon id="free" size={14} color={accentOf(FREE_LANE_PROVIDER_ID)} /></span>
                       <span>{t('palette.freeLaneName')}</span>
                       <small>{freeLaneGroup?.models.length ?? 0}</small>
                       <em className="dmp-rail-free">FREE</em>
@@ -922,16 +1032,27 @@ export function ModelPalette({ locked, available, directory, load, select, api, 
                   {providers.filter(provider => provider.id !== FREE_LANE_PROVIDER_ID).map((provider) => {
                     const refreshable = providerHasFreeModels(provider.id, provider.models.map(model => model.id))
                     const refreshState = providerRefresh?.id === provider.id ? providerRefresh : null
+                    const status = providerStatus[provider.id]
+                    const inUse = snapshot.current?.provider === provider.id
                     return (
                       <div key={provider.id} className="dmp-provider-item">
                         <button
                           type="button"
                           className={view === 'models' && providerId === provider.id ? 'is-active' : ''}
                           onClick={() => { if (changeView('models')) { setProviderId(provider.id); setQuickFilter('all') } }}
-                          title={`${provider.name} · ${provider.id}`}
+                          title={[
+                            `${provider.name} · ${provider.id}`,
+                            inUse ? t('palette.statusCurrent') : '',
+                            status?.credential === 'missing' ? t('palette.statusMissingKey') : '',
+                            status?.error === undefined ? '' : `${t('palette.statusError')}: ${status.error}`,
+                          ].filter(Boolean).join(' · ')}
                         >
-                          <span className="dmp-rail-icon"><ProviderIcon id={providerMeta(provider.id).icon} size={14} colored /></span>
-                          <span>{provider.name}</span><small>{provider.models.length}</small>
+                          <span className="dmp-rail-icon"><ProviderIcon id={providerMeta(provider.id).icon} size={14} color={accentOf(provider.id)} /></span>
+                          <span>{provider.name}</span>
+                          {status?.error !== undefined && <span className="dmp-rail-status is-error" aria-hidden="true">!</span>}
+                          {status?.error === undefined && status?.credential === 'missing' && <span className="dmp-rail-status is-warn" aria-hidden="true">!</span>}
+                          {inUse && <span className="dmp-rail-inuse" aria-hidden="true" />}
+                          <small>{provider.models.length}</small>
                         </button>
                         {refreshable && (
                           <button
@@ -998,8 +1119,8 @@ export function ModelPalette({ locked, available, directory, load, select, api, 
                   const refreshState = providerRefresh?.id === selectedProvider.id ? providerRefresh : null
                   if (!refreshable) return null
                   return (
-                    <div className="dmp-provider-header">
-                      <span className="dmp-rail-icon"><ProviderIcon id={providerMeta(selectedProvider.id).icon} size={14} colored /></span>
+                    <div className="dmp-provider-header" style={{ '--dmp-provider': accentOf(selectedProvider.id) } as CSSProperties}>
+                      <span className="dmp-rail-icon"><ProviderIcon id={providerMeta(selectedProvider.id).icon} size={14} color={accentOf(selectedProvider.id)} /></span>
                       <strong>{displayName}</strong>
                       <small>{selectedProvider.models.length}</small>
                       <button
@@ -1023,10 +1144,11 @@ export function ModelPalette({ locked, available, directory, load, select, api, 
                     if (item.kind === 'header') {
                       const collapsed = collapsedGroups.has(item.group.provider.id)
                       const isFreeLane = item.group.provider.id === FREE_LANE_PROVIDER_ID
+                      const accent = accentOf(item.group.provider.id)
                       return (
-                        <div key={`header:${item.group.provider.id}`} className={`dmp-group-header${collapsed ? ' is-collapsed' : ''}`}>
+                        <div key={`header:${item.group.provider.id}`} className={`dmp-group-header${collapsed ? ' is-collapsed' : ''}`} style={{ '--dmp-provider': accent } as CSSProperties}>
                           <button type="button" onClick={() => toggleGroupCollapsed(item.group.provider.id)} aria-expanded={!collapsed}>
-                            <span className="dmp-rail-icon"><ProviderIcon id={providerMeta(item.group.provider.id).icon} size={13} colored /></span>
+                            <span className="dmp-rail-icon"><ProviderIcon id={providerMeta(item.group.provider.id).icon} size={13} color={accent} /></span>
                             <strong>{isFreeLane ? t('palette.freeLaneName') : item.group.provider.name}</strong>
                             <small>{item.group.choices.length}</small>
                             {isFreeLane && <em className="dmp-rail-free">FREE</em>}
@@ -1037,16 +1159,34 @@ export function ModelPalette({ locked, available, directory, load, select, api, 
                         </div>
                       )
                     }
+                    if (item.kind === 'family') {
+                      const accent = accentOf(item.family.choices[0]!.provider.id)
+                      return (
+                        <div key={`family:${item.family.key}`} className="dmp-family-header" style={{ '--dmp-provider': accent } as CSSProperties}>
+                          <button type="button" onClick={() => toggleFamily(item.family.key)} aria-expanded>
+                            <span className="dmp-family-dot" aria-hidden="true" />
+                            <strong>{item.family.name}</strong>
+                            <small>{t('palette.familyRoutes', { count: item.family.providerCount })}</small>
+                            <span className="dmp-family-collapse">{t('palette.familyCollapse')}</span>
+                          </button>
+                        </div>
+                      )
+                    }
                     const choice = item.choice
+                    const family = item.family
                     const index = choiceIndex++
                     const isCurrent = snapshot.current?.provider === choice.provider.id && snapshot.current.model === choice.model.id
                     const isFavorite = favorites.includes(choice.key)
                     const isRecent = recents.includes(choice.key)
                     const isFree = isFreeChoice(choice.provider.id, choice.model.id)
+                    const collapsible = family !== undefined && family.providerCount > 1
+                    const expanded = collapsible && expandedFamilies.has(family.key)
+                    const isPreferred = collapsible && family.preferredKey === choice.key
                     return (
                       <div
                         key={choice.key}
-                        className={`dmp-result${index === cursor ? ' is-cursor' : ''}${isCurrent ? ' is-current' : ''}`}
+                        className={`dmp-result${index === cursor ? ' is-cursor' : ''}${isCurrent ? ' is-current' : ''}${collapsible && !expanded ? ' is-family' : ''}`}
+                        style={{ '--dmp-provider': accentOf(choice.provider.id) } as CSSProperties}
                         onMouseEnter={() => setCursor(index)}
                       >
                         <button
@@ -1067,9 +1207,11 @@ export function ModelPalette({ locked, available, directory, load, select, api, 
                                     {badge?.image && <em title="vision">👁</em>}
                                     {badge?.context !== undefined && <em>{formatTokenCount(badge.context)}</em>}
                                     {badge?.output !== undefined && <em>↩{formatTokenCount(badge.output)}</em>}
+                                    {collapsible && !expanded && <em className="is-family" title={t('palette.familyHint')}>{t('palette.familyRoutes', { count: family.providerCount })}</em>}
                                   </span>
                                 )
                               })()}
+                              {isPreferred && <em className="is-preferred">{t('palette.preferred')}</em>}
                               {isCurrent && <em>{t('palette.current')}</em>}
                               {isRecent && !isCurrent && <em>{t('palette.recent')}</em>}
                             </span>
@@ -1081,6 +1223,34 @@ export function ModelPalette({ locked, available, directory, load, select, api, 
                           </span>
                           {choice.model.reasoning !== undefined && <span className="dmp-reasoning" title={t('palette.capabilityReasoning')}>R</span>}
                         </button>
+                        {collapsible && (
+                          <button
+                            type="button"
+                            className={`dmp-pin${isPreferred ? ' is-active' : ''}`}
+                            title={t(isPreferred ? 'palette.clearPreferred' : 'palette.preferRoute')}
+                            aria-label={t(isPreferred ? 'palette.clearPreferred' : 'palette.preferRoute')}
+                            aria-pressed={isPreferred}
+                            onClick={() => setPreferred(togglePreferred(preferred, family.key, choice.key))}
+                          >
+                            <svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true" focusable="false">
+                              <path d="M3.1 1.4h1.1v9.2H3.1V1.4Zm2 0.6h5.3L9.3 4.3l1.1 2.3H5.1V2Z" fill="currentColor" />
+                            </svg>
+                          </button>
+                        )}
+                        {collapsible && (
+                          <button
+                            type="button"
+                            className={`dmp-family-toggle${expanded ? ' is-open' : ''}`}
+                            title={t(expanded ? 'palette.familyCollapse' : 'palette.familyExpand')}
+                            aria-label={t(expanded ? 'palette.familyCollapse' : 'palette.familyExpand')}
+                            aria-expanded={expanded}
+                            onClick={() => toggleFamily(family.key)}
+                          >
+                            <svg viewBox="0 0 10 6" width="10" height="6" aria-hidden="true" focusable="false">
+                              <path d="M1 1.2 5 5.2 9 1.2" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                            </svg>
+                          </button>
+                        )}
                         <button
                           type="button"
                           className={`dmp-star${isFavorite ? ' is-favorite' : ''}`}
@@ -1099,11 +1269,11 @@ export function ModelPalette({ locked, available, directory, load, select, api, 
             </div>
 
             <footer className="dmp-footer">
-              <div className="dmp-current">
+              <div className="dmp-current" style={snapshot.current?.provider === undefined ? undefined : { '--dmp-provider': accentOf(snapshot.current.provider) } as CSSProperties}>
                 <span>{t('palette.current')}</span>
                 <strong>{currentLabel}</strong>
                 {snapshot.current?.provider !== undefined && (
-                  <ProviderIcon id={providerMeta(snapshot.current.provider).icon} size={14} colored />
+                  <ProviderIcon id={providerMeta(snapshot.current.provider).icon} size={14} color={accentOf(snapshot.current.provider)} />
                 )}
                 {providerLabel !== undefined && <small>{providerLabel}</small>}
               </div>
