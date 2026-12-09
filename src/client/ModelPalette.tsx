@@ -1,28 +1,72 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { Fragment } from 'react'
 import { ConfigPanel } from './ConfigPanel.tsx'
 import { QuickProfilesPanel } from './QuickProfilesPanel.tsx'
 import { useQuickProfiles } from './quick-profiles-store.ts'
 import { MediaPanel } from './MediaPanel.tsx'
-import { fetchFreeModelSnapshot, pruneFreeModelCatalog, refreshFreeModelCatalog, resolveProviderModels, syncProviderFreeModels } from './config-api.ts'
-import type { RankOptions } from './model.ts'
 import { RelayPanel } from './RelayPanel.tsx'
-import { choiceKey, currentChoice, flattenChoices, FREE_LANE_PROVIDER_ID, groupChoicesByProvider, isFreeChoice, mergeFreeLaneGroup, providerHasFreeModels, pushRecent, rankChoices, toggleFavorite, type FreeLaneSnapshot } from './model.ts'
+import { fetchFreeModelSnapshot, pruneFreeModelCatalog, refreshFreeModelCatalog, resolveProviderModels, syncProviderFreeModels } from './config-api.ts'
+import { buildModelRows, countChatModels, groupRows, type ModelRow, type RowCapability, type RowGroup, type RowOptions, type RowQuickFilter, type RowSort } from './model-rows.ts'
+import { modelAlias, modelFamilyKey, modelTitle } from './model-identity.ts'
+import { choiceKey, currentChoice, flattenChoices, FREE_LANE_PROVIDER_ID, isFreeChoice, mergeFreeLaneGroup, providerHasFreeModels, pushRecent, toggleFavorite, type FreeLaneSnapshot } from './model.ts'
 import { formatTokenCount, REASONING_LEVELS } from './model-config.ts'
 import { ProviderIcon } from './ProviderIcon.tsx'
 import { providerMeta } from './provider-catalog.ts'
 import { ensureSelectionCompatibility, ensureSelectionReasoning, mayNeedReasoningCompatibility } from './selection-compatibility.ts'
+import { EffortControl, SeatEffortPopover } from './effort-control.tsx'
+import { Icon, type IconName } from './icons.tsx'
+import { modalLayerDepth } from './modal-stack.ts'
+import { Popover } from './popover.tsx'
 import type { CatalogGroup, ModelChoice, PaletteProps, Selection } from './types.ts'
 
 const FAVORITES_KEY = 'dsh-model-palette:favorites:v1'
 const RECENTS_KEY = 'dsh-model-palette:recents:v1'
 const RAIL_WIDTH_KEY = 'dsh-model-palette:rail-width:v1'
-const RAIL_WIDTH_DEFAULT = 236
+const MERGE_KEY = 'dsh-model-palette:merge-models:v1'
+const ROUTE_PREFERENCE_KEY = 'dsh-model-palette:route-preference:v1'
+const RAIL_WIDTH_DEFAULT = 248
 const RAIL_WIDTH_MIN = 180
-const RAIL_WIDTH_MAX = 440
-type ModelPaletteView = 'models' | 'media' | 'config' | 'catalog' | 'relay' | 'quick'
+const RAIL_WIDTH_MAX = 460
+const RESULT_PAGE_SIZE = 100
+
+type ModelPaletteView = 'models' | 'config' | 'media' | 'relay' | 'quick'
+type ToolView = Exclude<ModelPaletteView, 'models'>
+
+const VIEWS: ReadonlyArray<{ id: ModelPaletteView; icon: IconName; label: string }> = [
+  { id: 'models', icon: 'models', label: 'tab.models' },
+  { id: 'config', icon: 'providers', label: 'tab.providers' },
+  { id: 'media', icon: 'media', label: 'tab.media' },
+  { id: 'relay', icon: 'relay', label: 'tab.relay' },
+  { id: 'quick', icon: 'quick', label: 'tab.quick' },
+]
+
+/** Title and one-line purpose of each tool tab, shown in the top bar. */
+const TOOL_VIEW_COPY: Record<ToolView, { title: string; subtitle: string }> = {
+  config: { title: 'config.title', subtitle: 'config.subtitle' },
+  media: { title: 'media.title', subtitle: 'media.subtitle' },
+  relay: { title: 'relay.title', subtitle: 'relay.subtitle' },
+  quick: { title: 'quick.title', subtitle: 'quick.subtitle' },
+}
+
+const CAPABILITIES: ReadonlyArray<{ id: RowCapability; label: string }> = [
+  { id: 'all', label: 'palette.capabilityAll' },
+  { id: 'reasoning', label: 'palette.capabilityReasoning' },
+  { id: 'free', label: 'palette.capabilityFree' },
+  { id: 'media', label: 'palette.capabilityMedia' },
+]
+
+const SORTS: ReadonlyArray<{ id: RowSort; label: string }> = [
+  { id: 'recommended', label: 'palette.sortRecommended' },
+  { id: 'name', label: 'palette.sortName' },
+  { id: 'provider', label: 'palette.sortProvider' },
+]
+
+interface ModelBadges {
+  context?: number
+  output?: number
+  image: boolean
+}
 
 function readRailWidth(): number {
   try {
@@ -31,24 +75,6 @@ function readRailWidth(): number {
   } catch { /* storage unavailable */ }
   return RAIL_WIDTH_DEFAULT
 }
-
-/** Resolve lane model ids to display names for the prune confirmation card. */
-function laneModelNames(ids: readonly string[], snapshot: { groups: CatalogGroup[] }): string {
-  const lane = snapshot.groups.find(group => group.id === FREE_LANE_PROVIDER_ID)
-  if (lane === undefined) return ''
-  const names = ids.map(id => lane.models.find(model => model.id === id)?.name ?? id)
-  return names.length > 4 ? `${names.slice(0, 4).join('、')} …` : names.join('、')
-}
-
-
-interface ModelBadges {
-  context?: number
-  output?: number
-  image: boolean
-  free: boolean
-}
-
-const RESULT_PAGE_SIZE = 80
 
 function readStoredList(key: string): string[] {
   try {
@@ -60,9 +86,9 @@ function readStoredList(key: string): string[] {
   }
 }
 
-function writeStoredList(key: string, values: readonly string[]): void {
+function writeStoredValue(key: string, value: string): void {
   try {
-    localStorage.setItem(key, JSON.stringify(values))
+    localStorage.setItem(key, value)
   } catch (error) {
     console.warn(`[dsh-model-palette] failed to persist ${key}`, error)
   }
@@ -72,213 +98,227 @@ function useStoredList(key: string): [string[], (next: string[]) => void] {
   const [values, setValues] = useState<string[]>(() => readStoredList(key))
   const update = (next: string[]) => {
     setValues(next)
-    writeStoredList(key, next)
+    writeStoredValue(key, JSON.stringify(next))
   }
   return [values, update]
+}
+
+function useStoredFlag(key: string, fallback: boolean): [boolean, (next: boolean) => void] {
+  const [value, setValue] = useState<boolean>(() => {
+    try {
+      const stored = localStorage.getItem(key)
+      return stored === null ? fallback : stored === 'true'
+    } catch {
+      return fallback
+    }
+  })
+  const update = (next: boolean) => {
+    setValue(next)
+    writeStoredValue(key, String(next))
+  }
+  return [value, update]
+}
+
+/** Provider the user pinned per model family (family key → provider id). */
+function useRoutePreference(): [ReadonlyMap<string, string>, (family: string, provider: string) => void] {
+  const [value, setValue] = useState<Record<string, string>>(() => {
+    try {
+      const parsed: unknown = JSON.parse(localStorage.getItem(ROUTE_PREFERENCE_KEY) ?? '{}')
+      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+      return Object.fromEntries(Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === 'string'))
+    } catch {
+      return {}
+    }
+  })
+  const map = useMemo(() => new Map(Object.entries(value)), [value])
+  const pin = useCallback((family: string, provider: string) => {
+    setValue(current => {
+      const next = { ...current, [family]: provider }
+      writeStoredValue(ROUTE_PREFERENCE_KEY, JSON.stringify(next))
+      return next
+    })
+  }, [])
+  return [map, pin]
 }
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-interface EffortControlProps {
-  value: string
-  options: ReadonlyArray<{ id: string; name: string }>
-  defaultLabel: string
+/** Resolve lane model ids to display names for the prune confirmation card. */
+function laneModelNames(ids: readonly string[], groups: readonly CatalogGroup[]): string {
+  const lane = groups.find(group => group.id === FREE_LANE_PROVIDER_ID)
+  if (lane === undefined) return ''
+  const names = ids.map(id => lane.models.find(model => model.id === id)?.name ?? id)
+  return names.length > 4 ? `${names.slice(0, 4).join('、')} …` : names.join('、')
+}
+
+type ResultItem = { kind: 'header'; group: RowGroup } | { kind: 'row'; row: ModelRow }
+
+interface RouteMenuProps {
+  row: ModelRow
   label: string
-  disabled: boolean
-  /** Compact single-row seat variant rendered next to the composer trigger. */
-  compact?: boolean
-  onChange: (value: string) => void
+  freeLaneName: string
+  badges: Map<string, ModelBadges>
+  pickLabel: string
+  countLabel: string
+  onPick: (row: ModelRow, route: ModelChoice) => void
 }
 
-/**
- * Codex-style ascending-bar glyph: every stop renders the full ladder of bars
- * (signal-strength metaphor) with bars below its level filled. The provider
- * default shows a hollow circle; "off" shows an empty ladder.
- */
-function EffortGlyph({ id, ladder }: { id: string; ladder: number }): JSX.Element {
-  if (id === '') {
-    return (
-      <svg className="dmp-effort-glyph" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" focusable="false">
-        <circle cx="6" cy="6" r="4.3" fill="none" stroke="currentColor" strokeWidth="1.7" />
-      </svg>
-    )
-  }
-  const rank = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].indexOf(id)
-  const filled = rank <= 0 ? 0 : rank
-  const bars = Math.max(ladder, 3)
-  const unit = 3.4
-  const gap = 2
-  const height = 14
-  const width = bars * unit + (bars - 1) * gap
-  return (
-    <svg className="dmp-effort-glyph" viewBox={`0 0 ${width} ${height}`} width={width} height={height} aria-hidden="true" focusable="false">
-      {Array.from({ length: bars }, (_, bar) => {
-        const barHeight = Math.max(unit, ((bar + 1) / bars) * height)
-        return (
-          <rect
-            key={bar}
-            x={bar * (unit + gap)}
-            y={height - barHeight}
-            width={unit}
-            height={barHeight}
-            rx={1}
-            fill="currentColor"
-            opacity={bar < filled ? 1 : 0.22}
-          />
-        )
-      })}
-    </svg>
-  )
-}
-
-/**
- * Composer-seat effort picker: a single small glyph button that expands a
- * vertical stop list in a popover below, so the seat row stays compact until
- * the effort actually needs changing.
- */
-function SeatEffortPopover({ value, options, defaultLabel, label, disabled, onChange }: Omit<EffortControlProps, 'compact'>): JSX.Element {
+/** Provider picker of a merged row: which of the model's routes to use. */
+function RouteMenu({ row, label, freeLaneName, badges, pickLabel, countLabel, onPick }: RouteMenuProps): JSX.Element {
   const [open, setOpen] = useState(false)
   const anchorRef = useRef<HTMLButtonElement>(null)
-  const popoverRef = useRef<HTMLDivElement>(null)
-  const [position, setPosition] = useState<{ top: number; left: number } | null>(null)
-  const activeName = value === '' ? defaultLabel : options.find(option => option.id === value)?.name ?? value
-  useEffect(() => {
-    if (!open) return
-    const POPOVER_WIDTH = 316
-    const update = () => {
-      const rect = anchorRef.current?.getBoundingClientRect()
-      if (rect === undefined) return
-      const centered = rect.left + rect.width / 2 - POPOVER_WIDTH / 2
-      const left = Math.min(Math.max(8, centered), Math.max(8, window.innerWidth - POPOVER_WIDTH - 8))
-      // Open below the chip, but flip above when the popover would run past
-      // the viewport's bottom edge and there is room on top.
-      const height = popoverRef.current?.offsetHeight ?? 104
-      const below = rect.bottom + 8
-      const above = rect.top - height - 8
-      const top = below + height > window.innerHeight - 8 && above >= 8 ? above : below
-      setPosition({ top, left })
-    }
-    const onPointerDown = (event: MouseEvent) => {
-      const target = event.target as Node
-      if (popoverRef.current?.contains(target) || anchorRef.current?.contains(target)) return
-      setOpen(false)
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { event.stopPropagation(); setOpen(false) }
-    }
-    update()
-    window.addEventListener('resize', update)
-    document.addEventListener('mousedown', onPointerDown)
-    document.addEventListener('keydown', onKeyDown, true)
-    return () => {
-      window.removeEventListener('resize', update)
-      document.removeEventListener('mousedown', onPointerDown)
-      document.removeEventListener('keydown', onKeyDown, true)
-    }
-  }, [open])
-  // Once mounted, correct the placement with the popover's real height.
-  useEffect(() => {
-    if (!open || position === null) return
-    const popover = popoverRef.current
-    const rect = anchorRef.current?.getBoundingClientRect()
-    if (popover === null || rect === undefined) return
-    const height = popover.offsetHeight
-    const above = rect.top - height - 8
-    if (position.top === rect.bottom + 8 && position.top + height > window.innerHeight - 8 && above >= 8) {
-      setPosition({ ...position, top: above })
-    }
-  }, [open, position])
   return (
-    <div className="dmp-seat-effort">
+    <div className="dmp-route">
       <button
         ref={anchorRef}
         type="button"
-        className={`dmp-seat-effort-btn${open ? ' is-open' : ''}`}
-        disabled={disabled}
-        title={`${label}: ${activeName}`}
-        aria-label={`${label}: ${activeName}`}
+        className={`dmp-route-btn${open ? ' is-open' : ''}`}
+        title={pickLabel}
+        aria-label={`${pickLabel}: ${label}`}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen(current => !current)}
       >
-        <span className="dmp-seat-effort-name">{activeName}</span>
-        <span className="dmp-seat-effort-caret" aria-hidden="true">▾</span>
+        <ProviderIcon id={providerMeta(row.primary.provider.id).icon} label={label} size={13} colored />
+        <span className="dmp-route-name">{label}</span>
+        <small>+{row.routes.length - 1}</small>
+        <span className="dmp-route-caret" aria-hidden="true">▾</span>
       </button>
-      {open && position !== null && createPortal(
-        <div ref={popoverRef} className="dmp-seat-effort-pop" style={position}>
-          <EffortControl
-            value={value}
-            options={options}
-            defaultLabel={defaultLabel}
-            label={label}
-            disabled={disabled}
-            onChange={onChange}
-          />
-        </div>,
-        document.body,
-      )}
+      <Popover open={open} anchorRef={anchorRef} onClose={() => setOpen(false)} width={340} align="right" className="dmp-route-menu" role="menu" label={pickLabel}>
+        <div className="dmp-route-menu-head">{countLabel}</div>
+        {row.routes.map(route => {
+          const provider = route.choice.provider
+          const name = provider.id === FREE_LANE_PROVIDER_ID ? freeLaneName : provider.name
+          const active = route.choice.key === row.primary.key
+          const routeBadge = badges.get(route.choice.key)
+          // The raw id separates routes that share both a family and a provider name.
+          const showId = modelFamilyKey(route.choice.model.id) !== row.family || row.routes.filter(item => (item.choice.provider.id === FREE_LANE_PROVIDER_ID ? freeLaneName : item.choice.provider.name) === name).length > 1
+          return (
+            <button
+              key={route.choice.key}
+              type="button"
+              role="menuitemradio"
+              aria-checked={active}
+              className={`dmp-route-item${active ? ' is-active' : ''}`}
+              onClick={() => {
+                setOpen(false)
+                onPick(row, route.choice)
+              }}
+            >
+              <ProviderIcon id={providerMeta(provider.id).icon} label={name} size={15} colored />
+              <span className="dmp-route-item-copy">
+                <span className="dmp-route-item-name">{name}</span>
+                {showId && <code>{route.choice.model.id}</code>}
+              </span>
+              {routeBadge?.context !== undefined && (
+                <small className="dmp-route-item-cap">
+                  {formatTokenCount(routeBadge.context)}{routeBadge.output === undefined ? '' : ` → ${formatTokenCount(routeBadge.output)}`}
+                </small>
+              )}
+              {isFreeChoice(provider.id, route.choice.model.id) && <em className="dmp-pill is-free">FREE</em>}
+              <span className="dmp-route-item-check" aria-hidden="true">{active ? <Icon name="check" size={14} /> : null}</span>
+            </button>
+          )
+        })}
+      </Popover>
     </div>
   )
 }
 
-/**
- * Diagram-style discrete reasoning-effort control. Stops come from the current
- * model's declared efforts only, prefixed by the provider default; a sliding
- * thumb animates between stops instead of a raw range slider.
- */
-function EffortControl({ value, options, defaultLabel, label, disabled, compact = false, onChange }: EffortControlProps): JSX.Element {
-  const stops = [{ id: '', name: defaultLabel }, ...options.map(option => ({ id: option.id, name: option.name }))]
-  const index = value === '' ? 0 : Math.max(0, stops.findIndex(stop => stop.id === value))
-  const activeName = value === '' ? defaultLabel : options.find(option => option.id === value)?.name ?? value
-  const select = (next: number) => {
-    if (!disabled && stops[next] !== undefined && stops[next]!.id !== value) onChange(stops[next]!.id)
-  }
+interface RowItemProps {
+  row: ModelRow
+  index: number
+  isCursor: boolean
+  isCurrent: boolean
+  isFavorite: boolean
+  isRecent: boolean
+  badges: Map<string, ModelBadges>
+  showProvider: boolean
+  disabled: boolean
+  freeLaneName: string
+  currentLabel: string
+  recentLabel: string
+  reasoningLabel: string
+  pickLabel: string
+  countLabel: string
+  /** Label of the row's non-chat kind (image, video, …), already translated. */
+  kindLabel?: string
+  visionLabel: string
+  contextLabel: string
+  outputLabel: string
+  register: (index: number, node: HTMLButtonElement | null) => void
+  onHover: () => void
+  onChoose: () => void
+  onPickRoute: (row: ModelRow, route: ModelChoice) => void
+  onToggleFavorite: () => void
+  addFavoriteLabel: string
+  removeFavoriteLabel: string
+}
+
+/** One model row: title, id when it adds information, badges, route, star. */
+function RowItem(props: RowItemProps): JSX.Element {
+  const { row, badges } = props
+  const primary = row.primary
+  const badge = badges.get(primary.key)
+  const free = row.routes.some(route => isFreeChoice(route.choice.provider.id, route.choice.model.id))
+  const reasoning = row.routes.some(route => (route.choice.model.reasoning?.efforts.length ?? 0) > 0)
+  // The raw id is shown only when the title does not already spell it out.
+  const aliased = modelAlias(primary.model.id, primary.model.name) !== undefined
+  const showId = aliased || row.routes.some(route => modelFamilyKey(route.choice.model.id) !== row.family)
+  const providerName = primary.provider.id === FREE_LANE_PROVIDER_ID ? props.freeLaneName : primary.provider.name
   return (
-    <div className={`dmp-effort-seg${compact ? ' is-compact' : ''}${disabled ? ' is-busy' : ''}`} title={`${label}: ${activeName}`}>
-      {compact
-        ? <span className="dmp-effort-seg-value">{activeName}</span>
-        : (
-          <div className="dmp-effort-seg-head">
-            <span>{label}</span>
-            <strong>{activeName}</strong>
-          </div>
-        )}
-      <div
-        className="dmp-effort-seg-track"
-        role="radiogroup"
-        aria-label={label}
-        onKeyDown={event => {
-          if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
-          event.preventDefault()
-          const next = Math.min(stops.length - 1, Math.max(0, index + (event.key === 'ArrowRight' ? 1 : -1)))
-          select(next)
-          ;(event.currentTarget.querySelectorAll('button')[next] as HTMLElement | undefined)?.focus()
-        }}
+    <div
+      className={`dmp-result${props.isCursor ? ' is-cursor' : ''}${props.isCurrent ? ' is-current' : ''}`}
+      onMouseEnter={props.onHover}
+    >
+      <button
+        ref={node => props.register(props.index, node)}
+        type="button"
+        className="dmp-result-select"
+        disabled={props.disabled}
+        title={`${providerName} / ${primary.model.id}`}
+        onClick={props.onChoose}
       >
-        <span className="dmp-effort-seg-thumb" style={{ width: `${100 / stops.length}%`, transform: `translateX(${index * 100}%)` }} />
-        {stops.map((stop, stopIndex) => (
-          <button
-            key={stop.id === '' ? 'default' : stop.id}
-            type="button"
-            aria-label={stop.name}
-            role="radio"
-            aria-checked={stopIndex === index}
-            className={stopIndex === index ? 'is-active' : ''}
-            disabled={disabled}
-            title={`${label}: ${stop.name}`}
-            onClick={() => select(stopIndex)}
-          >
-            <EffortGlyph id={stop.id} ladder={stops.length - 1} />
-          </button>
-        ))}
-      </div>
+        <span className="dmp-result-main">
+          <span className="dmp-result-head">
+            <span className="dmp-result-title">{row.title}</span>
+            {props.isCurrent && <em className="dmp-result-tag is-current">{props.currentLabel}</em>}
+            {props.isRecent && !props.isCurrent && <em className="dmp-result-tag">{props.recentLabel}</em>}
+            {showId && <code className="dmp-result-id">{primary.model.id}</code>}
+          </span>
+          <span className="dmp-result-badges">
+            {free && <em className="is-free">FREE</em>}
+            {reasoning && <em className="is-reasoning">{props.reasoningLabel}</em>}
+            {props.kindLabel !== undefined && <em className="is-kind">{props.kindLabel}</em>}
+            {badge?.image === true && <em className="is-vision" title={props.visionLabel}><Icon name="eye" size={13} /></em>}
+            {badge?.context !== undefined && (
+              <em className="is-cap" title={`${props.contextLabel} ${formatTokenCount(badge.context)}${badge.output === undefined ? '' : ` · ${props.outputLabel} ${formatTokenCount(badge.output)}`}`}>
+                {formatTokenCount(badge.context)}{badge.output === undefined ? '' : ` → ${formatTokenCount(badge.output)}`}
+              </em>
+            )}
+          </span>
+        </span>
+      </button>
+      {props.showProvider && (row.routes.length > 1
+        ? <RouteMenu row={row} label={providerName} freeLaneName={props.freeLaneName} badges={badges} pickLabel={props.pickLabel} countLabel={props.countLabel} onPick={props.onPickRoute} />
+        : <span className="dmp-result-provider"><ProviderIcon id={providerMeta(primary.provider.id).icon} label={providerName} size={13} colored /><span>{providerName}</span></span>)}
+      <button
+        type="button"
+        className={`dmp-star${props.isFavorite ? ' is-favorite' : ''}`}
+        title={props.isFavorite ? props.removeFavoriteLabel : props.addFavoriteLabel}
+        aria-label={props.isFavorite ? props.removeFavoriteLabel : props.addFavoriteLabel}
+        aria-pressed={props.isFavorite}
+        onClick={props.onToggleFavorite}
+      >
+        <Icon name="star" size={15} filled={props.isFavorite} />
+      </button>
     </div>
   )
 }
 
-export function ModelPalette({ locked, available, directory, load, select, api, isLoopback, t }: PaletteProps) {
+export function ModelPalette({ locked, available, directory, load, select, api, isLoopback, t }: PaletteProps): JSX.Element {
   const rawSnapshot = useSyncExternalStore(directory.subscribe, directory.getSnapshot, directory.getSnapshot)
   const [freeLane, setFreeLane] = useState<FreeLaneSnapshot | null>(null)
   // Fetch the keyless lane once the palette can talk to the plugin host, then
@@ -289,23 +329,26 @@ export function ModelPalette({ locked, available, directory, load, select, api, 
     void fetchFreeModelSnapshot(controller.signal).then(setFreeLane, () => {})
     return () => controller.abort()
   }, [locked, available])
-  const snapshot = useMemo(() => (
+  const groups = useMemo(() => (
     rawSnapshot.groups.some(group => group.id === FREE_LANE_PROVIDER_ID)
-      ? rawSnapshot
-      : { ...rawSnapshot, groups: mergeFreeLaneGroup(rawSnapshot.groups, freeLane) }
-  ), [rawSnapshot, freeLane])
-  const choices = useMemo(() => flattenChoices(snapshot.groups), [snapshot.groups])
+      ? rawSnapshot.groups
+      : mergeFreeLaneGroup(rawSnapshot.groups, freeLane)
+  ), [rawSnapshot.groups, freeLane])
+  const snapshot = useMemo(() => (groups === rawSnapshot.groups ? rawSnapshot : { ...rawSnapshot, groups }), [rawSnapshot, groups])
+  const choices = useMemo(() => flattenChoices(groups), [groups])
   const current = currentChoice(choices, snapshot.current)
-  const freeLaneGroup = snapshot.groups.find(group => group.id === FREE_LANE_PROVIDER_ID)
+  const freeLaneGroup = groups.find(group => group.id === FREE_LANE_PROVIDER_ID)
   const [open, setOpen] = useState(false)
   const [view, setView] = useState<ModelPaletteView>('models')
   const [query, setQuery] = useState('')
   const [providerId, setProviderId] = useState<string | null>(null)
-  const [quickFilter, setQuickFilter] = useState<'all' | 'favorites' | 'recents'>('all')
+  const [quickFilter, setQuickFilter] = useState<RowQuickFilter>('all')
   const [cursor, setCursor] = useState(0)
-  const [capability, setCapability] = useState<NonNullable<RankOptions['capability']>>('all')
-  const [sort, setSort] = useState<NonNullable<RankOptions['sort']>>('recommended')
+  const [capability, setCapability] = useState<RowCapability>('all')
+  const [sort, setSort] = useState<RowSort>('recommended')
   const [resultLimit, setResultLimit] = useState(RESULT_PAGE_SIZE)
+  const [merge, setMerge] = useStoredFlag(MERGE_KEY, true)
+  const [routePreference, pinRoute] = useRoutePreference()
   const [favorites, setFavorites] = useStoredList(FAVORITES_KEY)
   const [recents, setRecents] = useStoredList(RECENTS_KEY)
   const [error, setError] = useState<string | null>(null)
@@ -336,7 +379,7 @@ export function ModelPalette({ locked, available, directory, load, select, api, 
     const drag = railDragRef.current
     if (drag === null) return
     const next = Math.round(Math.min(RAIL_WIDTH_MAX, Math.max(RAIL_WIDTH_MIN, drag.startWidth + event.clientX - drag.startX)))
-    setRailWidth(current => current === next ? current : next)
+    setRailWidth(width => width === next ? width : next)
   }
   const onRailResizeEnd = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (railDragRef.current === null) return
@@ -406,9 +449,9 @@ export function ModelPalette({ locked, available, directory, load, select, api, 
       const outcome = await pruneFreeModelCatalog(ids)
       const nextLane = await fetchFreeModelSnapshot().catch(() => null)
       if (nextLane !== null) setFreeLane(nextLane)
-      setPrunePrompt(current => current === null ? null : {
-        missing: current.missing.filter(id => !outcome.pruned.includes(id)),
-        unsupported: current.unsupported.filter(id => !outcome.pruned.includes(id)),
+      setPrunePrompt(prompt => prompt === null ? null : {
+        missing: prompt.missing.filter(id => !outcome.pruned.includes(id)),
+        unsupported: prompt.unsupported.filter(id => !outcome.pruned.includes(id)),
       })
       load()
     } catch (cause) {
@@ -419,80 +462,71 @@ export function ModelPalette({ locked, available, directory, load, select, api, 
   }
 
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set())
-  const toggleGroupCollapsed = (providerId: string) => {
+  const toggleGroupCollapsed = (key: string) => {
     setCollapsedGroups(current => {
       const next = new Set(current)
-      if (next.has(providerId)) next.delete(providerId)
-      else next.add(providerId)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
       return next
     })
   }
 
-  const providers = useMemo(() => {
+  const providers = useMemo(() => [...groups].sort((left, right) => {
+    // The keyless free lane is pinned right after the current provider so it
+    // stays discoverable instead of sinking into the alphabetical pile.
     const currentProvider = snapshot.current?.provider
-    return [...snapshot.groups].sort((left, right) => {
-      // The keyless free lane is pinned right after the current provider so it
-      // stays discoverable instead of sinking into the alphabetical pile.
-      const rank = (id: string | null | undefined) => id === currentProvider ? 0 : id === FREE_LANE_PROVIDER_ID ? 1 : 2
-      const leftRank = rank(left.id)
-      const rightRank = rank(right.id)
-      if (leftRank !== rightRank) return leftRank - rightRank
-      return left.name.localeCompare(right.name)
-    })
-  }, [snapshot.groups, snapshot.current?.provider])
+    const rank = (id: string) => id === currentProvider ? 0 : id === FREE_LANE_PROVIDER_ID ? 1 : 2
+    return rank(left.id) - rank(right.id) || left.name.localeCompare(right.name)
+  }), [groups, snapshot.current?.provider])
 
-  const results = useMemo(() => rankChoices(choices, {
-    query,
-    providerId,
-    favorites,
-    recents,
-    current: snapshot.current,
-    quickFilter, capability, sort,
-  }), [choices, query, providerId, favorites, recents, snapshot.current, quickFilter, capability, sort])
-  // Unfiltered browsing of a large catalog groups rows by provider so the list
-  // stays scannable; searching, filtering, or name sorting falls back to a flat list.
-  const grouped = useMemo(() => (
-    query === '' && providerId === null && quickFilter === 'all' && sort !== 'name' && results.length > 1
-      ? groupChoicesByProvider(results, snapshot.current?.provider)
-      : null
-  ), [query, providerId, quickFilter, sort, results, snapshot.current?.provider])
-  const rows = useMemo(() => grouped === null
-    ? results
-    : grouped.filter(group => !collapsedGroups.has(group.provider.id)).flatMap(group => group.choices),
-  [grouped, results, collapsedGroups])
-  // Group headers stay rendered even when collapsed (they carry the expand
-  // control), so a collapsed group can always be found and reopened.
-  type ResultItem = { kind: 'header'; group: NonNullable<typeof grouped>[number] } | { kind: 'choice'; choice: ModelChoice }
-  const renderItems = useMemo<Array<ResultItem>>(() => {
-    if (grouped === null) return results.map(choice => ({ kind: 'choice', choice }) as ResultItem)
-    const items: Array<ResultItem> = []
+  const deferredQuery = useDeferredValue(query)
+  const rowOptions = useMemo<RowOptions>(() => ({
+    query: deferredQuery, providerId, favorites, recents, current: snapshot.current, quickFilter, capability, sort, merge, routePreference,
+  }), [deferredQuery, providerId, favorites, recents, snapshot.current, quickFilter, capability, sort, merge, routePreference])
+  // The rail counts describe the unfiltered catalog, not the current search.
+  const allRows = useMemo(() => buildModelRows(choices, {
+    query: '', providerId: null, favorites, recents, current: snapshot.current, merge, routePreference,
+  }), [choices, favorites, recents, snapshot.current, merge, routePreference])
+  const rows = useMemo(() => (deferredQuery === '' && providerId === null && quickFilter === 'all' && capability === 'all' && sort === 'recommended'
+    ? allRows
+    : buildModelRows(choices, rowOptions)), [allRows, choices, rowOptions, deferredQuery, providerId, quickFilter, capability, sort])
+  const favoriteCount = useMemo(() => buildModelRows(choices, { query: '', providerId: null, favorites, recents, current: snapshot.current, quickFilter: 'favorites', capability: 'all', sort: 'recommended', merge, routePreference }).length, [choices, favorites, recents, snapshot.current, merge, routePreference])
+  const recentCount = useMemo(() => buildModelRows(choices, { query: '', providerId: null, favorites, recents, current: snapshot.current, quickFilter: 'recents', capability: 'all', sort: 'recommended', merge, routePreference }).length, [choices, favorites, recents, snapshot.current, merge, routePreference])
+  // Browsing the whole catalog groups rows (by vendor when merged, by provider
+  // otherwise); searching, filtering and explicit sorts flatten the list.
+  const grouped = useMemo(() => (providerId === null && deferredQuery.trim() === '' && quickFilter === 'all' && sort === 'recommended' && rows.length > 1
+    ? groupRows(rows, merge ? 'vendor' : 'provider', snapshot.current?.provider)
+    : null), [providerId, deferredQuery, quickFilter, sort, rows, merge, snapshot.current?.provider])
+  const items = useMemo<Array<ResultItem>>(() => {
+    if (grouped === null) return rows.map(row => ({ kind: 'row', row }) as ResultItem)
+    const next: Array<ResultItem> = []
     for (const group of grouped) {
-      items.push({ kind: 'header', group })
-      if (!collapsedGroups.has(group.provider.id)) {
-        for (const choice of group.choices) items.push({ kind: 'choice', choice })
-      }
+      next.push({ kind: 'header', group })
+      if (collapsedGroups.has(group.key)) continue
+      for (const row of group.rows) next.push({ kind: 'row', row })
     }
-    return items
-  }, [grouped, results, collapsedGroups])
+    return next
+  }, [grouped, rows, collapsedGroups])
+  const visibleRows = useMemo(() => grouped === null
+    ? rows
+    : grouped.flatMap(group => collapsedGroups.has(group.key) ? [] : group.rows), [grouped, rows, collapsedGroups])
   const choiceBudget = Math.max(resultLimit, cursor + 1)
-  const displayedItems = useMemo(() => {
-    const items: Array<ResultItem> = []
+  const displayed = useMemo(() => {
+    const next: Array<ResultItem> = []
     let shown = 0
-    for (const item of renderItems) {
-      if (item.kind === 'choice') {
+    for (const item of items) {
+      if (item.kind === 'row') {
         if (shown >= choiceBudget) break
         shown += 1
       }
-      items.push(item)
+      next.push(item)
     }
-    return items
-  }, [renderItems, choiceBudget])
-  const displayedChoiceCount = displayedItems.reduce((count, item) => count + (item.kind === 'choice' ? 1 : 0), 0)
-
-  const favoriteCount = useMemo(() => choices.filter(choice => favorites.includes(choice.key)).length, [choices, favorites])
-  const recentCount = useMemo(() => choices.filter(choice => recents.includes(choice.key)).length, [choices, recents])
-  const previousChoice = choices.find(choice => choice.provider.id === previousSelection?.provider && choice.model.id === previousSelection?.model)
+    return next
+  }, [items, choiceBudget])
+  const displayedRowCount = displayed.reduce((count, item) => count + (item.kind === 'row' ? 1 : 0), 0)
   const hasFilters = query !== '' || providerId !== null || quickFilter !== 'all' || capability !== 'all' || sort !== 'recommended'
+  // Rows under a provider group header already say which provider they are on.
+  const showProvider = providerId === null && (merge || grouped === null)
 
   const show = useCallback((nextView: ModelPaletteView = 'models'): boolean => {
     if (!available || locked) return false
@@ -515,13 +549,22 @@ export function ModelPalette({ locked, available, directory, load, select, api, 
     return true
   }, [])
 
+  // Provider whose editor should open when the provider tab mounts next.
+  const [configTarget, setConfigTarget] = useState<string | null>(null)
   const changeView = (next: ModelPaletteView): boolean => {
     if (next === view) return true
-    const keepsEditor = (view === 'config' || view === 'catalog') && (next === 'config' || next === 'catalog')
-    if (!keepsEditor && leaveGuardRef.current !== null && !leaveGuardRef.current()) return false
+    // Switching away from the provider editor asks about unsaved edits first.
+    if (view === 'config' && leaveGuardRef.current !== null && !leaveGuardRef.current()) return false
     setView(next)
     setError(null)
+    if (next !== 'models') setProviderId(null)
     return true
+  }
+
+  /** Jump from a provider in the model list straight to its editor. */
+  const openProviderConfig = (id: string) => {
+    setConfigTarget(id)
+    changeView('config')
   }
 
   const resetFilters = () => {
@@ -578,15 +621,20 @@ export function ModelPalette({ locked, available, directory, load, select, api, 
     }
   }, [locked, available, snapshot.status, choices, api, load, select, recents, setRecents, close, t])
 
-  const choose = (choice: ModelChoice) => activate(choice.selection)
   const chooseEffort = (value: string) => snapshot.current === null ? undefined : activate({
     provider: snapshot.current.provider, model: snapshot.current.model,
     ...(value === '' ? {} : { reasoningEffort: value }),
   }, false)
 
+  const pickRoute = (row: ModelRow, route: ModelChoice) => {
+    // Remember the route so this model keeps using it next time.
+    pinRoute(row.family, route.provider.id)
+    void activate(route.selection)
+  }
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing) return
+      if (event.isComposing || modalLayerDepth() > 0) return
       if (event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey) {
         if (event.key.toLocaleLowerCase() === 'm') {
           event.preventDefault()
@@ -622,40 +670,48 @@ export function ModelPalette({ locked, available, directory, load, select, api, 
         else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
         return
       }
+      if (view === 'models' && event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        const tag = (event.target as HTMLElement | null)?.tagName
+        if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
+          event.preventDefault()
+          searchRef.current?.focus()
+          return
+        }
+      }
       if (view !== 'models' || event.target !== searchRef.current) return
       if (event.key === 'ArrowDown') {
         event.preventDefault()
-        setCursor((value) => Math.min(value + 1, Math.max(0, rows.length - 1)))
+        setCursor(value => Math.min(value + 1, Math.max(0, visibleRows.length - 1)))
         return
       }
       if (event.key === 'ArrowUp') {
         event.preventDefault()
-        setCursor((value) => Math.max(0, value - 1))
+        setCursor(value => Math.max(0, value - 1))
         return
       }
-      if (event.key === 'Enter' && rows[cursor] !== undefined) {
+      if (event.key === 'Enter' && visibleRows[cursor] !== undefined) {
         event.preventDefault()
-        void choose(rows[cursor])
+        void activate(visibleRows[cursor]!.primary.selection)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [open, locked, available, rows, cursor, view, activate, previousSelection, quickProfiles, close, show])
+  }, [open, view, visibleRows, cursor, activate, previousSelection, quickProfiles, close, show])
 
   useEffect(() => {
     setCursor(0)
     setResultLimit(RESULT_PAGE_SIZE)
-  }, [query, providerId, quickFilter, capability, sort])
+  }, [query, providerId, quickFilter, capability, sort, merge])
 
   useEffect(() => {
-    setCursor((value) => Math.min(value, Math.max(0, rows.length - 1)))
-  }, [rows.length])
+    setCursor(value => Math.min(value, Math.max(0, visibleRows.length - 1)))
+  }, [visibleRows.length])
 
   useEffect(() => {
     rowRefs.current[cursor]?.scrollIntoView({ block: 'nearest' })
   }, [cursor])
 
-  const currentLabel = current?.model.name ?? snapshot.current?.model ?? t('trigger.fallback')
+  const currentLabel = current === undefined ? snapshot.current?.model ?? t('trigger.fallback') : modelTitle(current.model.id, current.model.name)
   const providerLabel = current === undefined
     ? snapshot.current?.provider
     : current.provider.id === FREE_LANE_PROVIDER_ID ? t('palette.freeLaneName') : current.provider.name
@@ -673,41 +729,57 @@ export function ModelPalette({ locked, available, directory, load, select, api, 
       return (leftIndex < 0 ? REASONING_LEVELS.length : leftIndex) - (rightIndex < 0 ? REASONING_LEVELS.length : rightIndex)
     })
   const hasEffortControl = snapshot.current !== null && reasoningOptions.length > 0
+  const badgesCacheRef = useRef<Map<string, ModelBadges>>(new Map())
   const [badges, setBadges] = useState<Map<string, ModelBadges>>(new Map())
-  const badgeTargetsKey = JSON.stringify(
-    displayedItems.reduce<Array<[string, string]>>((targets, item) => {
-      if (item.kind === 'choice') targets.push([item.choice.provider.id, item.choice.model.id])
-      return targets
-    }, []).sort(),
-  )
+  useEffect(() => {
+    badgesCacheRef.current = new Map()
+  }, [groups])
+  const badgeTargetsKey = useMemo(() => JSON.stringify(displayed.flatMap(item => item.kind === 'row'
+    ? item.row.routes.map(route => [route.choice.provider.id, route.choice.model.id])
+    : [])), [displayed])
   useEffect(() => {
     if (!open || view !== 'models') return
     const controller = new AbortController()
-    const targets = new Map<string, string[]>()
+    const cache = badgesCacheRef.current
+    const missing = new Map<string, Set<string>>()
     for (const [provider, model] of JSON.parse(badgeTargetsKey) as Array<[string, string]>) {
-      targets.set(provider, [...(targets.get(provider) ?? []), model])
+      if (cache.has(choiceKey(provider, model))) continue
+      const set = missing.get(provider) ?? new Set<string>()
+      set.add(model)
+      missing.set(provider, set)
     }
-    // Resolve only displayed rows; the native directory contains names and reasoning, not capacities.
+    if (missing.size === 0) {
+      setBadges(current => current === cache ? current : new Map(cache))
+      return
+    }
+    // Resolve uncached models in parallel (bounded concurrency 4) while preserving already-cached badges.
     void (async () => {
-      const next = new Map<string, ModelBadges>()
-      for (const [provider, models] of targets) {
+      const entries = [...missing.entries()]
+      let changed = false
+      for (let batch = 0; batch < entries.length; batch += 4) {
         if (controller.signal.aborted) return
-        try {
-          for (let offset = 0; offset < models.length; offset += 100) {
-            const resolved = await resolveProviderModels({ provider, models: models.slice(offset, offset + 100) }, controller.signal)
-            for (const model of resolved) next.set(choiceKey(provider, model.id), {
-              context: model.contextWindow, output: model.maxTokens,
-              image: model.input?.includes('image') === true, free: model.id.toLocaleLowerCase().endsWith(':free'),
-            })
+        await Promise.all(entries.slice(batch, batch + 4).map(async ([provider, modelSet]) => {
+          const models = [...modelSet]
+          try {
+            for (let offset = 0; offset < models.length; offset += 100) {
+              const resolved = await resolveProviderModels({ provider, models: models.slice(offset, offset + 100) }, controller.signal)
+              for (const model of resolved) {
+                cache.set(choiceKey(provider, model.id), {
+                  context: model.contextWindow, output: model.maxTokens,
+                  image: model.input?.includes('image') === true,
+                })
+                changed = true
+              }
+            }
+          } catch (cause) {
+            if (!controller.signal.aborted) console.warn('[dsh-model-palette] model metadata unavailable', cause)
           }
-        } catch (cause) {
-          if (!controller.signal.aborted) console.warn('[dsh-model-palette] model metadata unavailable', cause)
-        }
+        }))
+        if (!controller.signal.aborted && changed) setBadges(new Map(cache))
       }
-      if (!controller.signal.aborted) setBadges(next)
     })()
     return () => controller.abort()
-  }, [open, view, badgeTargetsKey, snapshot.groups])
+  }, [open, view, badgeTargetsKey, groups])
 
   useEffect(() => {
     if (!open) return
@@ -715,33 +787,44 @@ export function ModelPalette({ locked, available, directory, load, select, api, 
     return () => origin?.focus()
   }, [open])
 
+  const toolView = view === 'models' ? null : view
+  const dialogLabel = toolView === null ? t('palette.title') : t(TOOL_VIEW_COPY[toolView].title)
+  const registerRow = useCallback((index: number, node: HTMLButtonElement | null) => { rowRefs.current[index] = node }, [])
+  const selectedProvider = providerId === null ? undefined : groups.find(group => group.id === providerId)
+  const laneName = t('palette.freeLaneName')
+
+  const previousChoice = choices.find(choice => choice.provider.id === previousSelection?.provider && choice.model.id === previousSelection?.model)
+  const previousTitle = previousChoice === undefined ? previousSelection?.model : modelTitle(previousChoice.model.id, previousChoice.model.name)
+
   return (
     <div className="dmp-launcher">
       <button
         type="button"
-        className="dmp-trigger"
+        className={`dmp-trigger${selectionBusy ? ' is-busy' : ''}`}
         disabled={selectionDisabled}
         onClick={() => show()}
         title={`${currentLabel}${providerLabel === undefined ? '' : ` · ${providerLabel}`} · Alt+M`}
         aria-label={t('trigger.aria')}
         aria-keyshortcuts="Alt+M"
       >
-        <span className="dmp-trigger-icon" aria-hidden="true">⌘</span>
+        {snapshot.current !== null && (
+          <ProviderIcon id={providerMeta(snapshot.current.provider).icon} label={providerLabel ?? snapshot.current.provider} size={14} colored />
+        )}
         <span className="dmp-trigger-model">{currentLabel}</span>
         {providerLabel !== undefined && <span className="dmp-trigger-provider">· {providerLabel}</span>}
-        <kbd>Alt M</kbd>
+        <span className="dmp-trigger-caret" aria-hidden="true">▾</span>
       </button>
 
       {previousSelection !== null && <button type="button" className="dmp-back-switch"
         disabled={selectionDisabled || previousChoice === undefined}
-        title={t('quick.switchBackHint', { model: previousChoice?.model.name ?? previousSelection.model })}
-        aria-label={t('quick.switchBack', { model: previousChoice?.model.name ?? previousSelection.model })}
+        title={t('quick.switchBackHint', { model: previousTitle ?? previousSelection.model })}
+        aria-label={t('quick.switchBack', { model: previousTitle ?? previousSelection.model })}
         aria-keyshortcuts="Alt+Shift+M"
         onClick={() => void activate(previousSelection)}>↶</button>}
       {quickProfiles.slice(0, 3).map((profile, index) => <button type="button" className="dmp-quick-chip" key={profile.id}
         aria-keyshortcuts={`Alt+Shift+${index + 1}`}
         disabled={selectionDisabled || !choices.some(choice => choice.provider.id === profile.selection.provider && choice.model.id === profile.selection.model)}
-        title={`${profile.selection.provider} / ${profile.selection.model} · ${profile.selection.reasoningEffort ?? t('palette.providerDefault')} · Alt Shift ${index + 1}`}
+        title={`${profile.selection.provider} / ${profile.selection.model} · ${profile.selection.reasoningEffort ?? t('palette.providerDefault')} · Alt+Shift+${index + 1}`}
         onClick={() => void activate(profile.selection)}>{profile.name}</button>)}
       {!open && error !== null && <span className="dmp-launcher-error" role="alert">{error}<button type="button" aria-label={t('quick.dismissError')} onClick={() => setError(null)}>×</button></span>}
 
@@ -760,81 +843,126 @@ export function ModelPalette({ locked, available, directory, load, select, api, 
         <div className="dmp-overlay" role="presentation" onMouseDown={(event) => {
           if (event.target === event.currentTarget) close()
         }}>
-          <section ref={dialogRef} className="dmp-dialog" role="dialog" aria-modal="true" aria-label={t(view === 'models' ? 'palette.title' : view === 'media' ? 'media.title' : view === 'catalog' ? 'config.templateTitle' : view === 'config' ? 'config.title' : view === 'quick' ? 'quick.title' : 'relay.title')}>
-            <header className="dmp-header">
-              <div>
-                <h2>{t(view === 'models' ? 'palette.title' : view === 'media' ? 'media.title' : view === 'catalog' ? 'config.templateTitle' : view === 'config' ? 'config.title' : view === 'quick' ? 'quick.title' : 'relay.title')}</h2>
-                <p>{view === 'models' ? `${choices.length} ${t('palette.models')} · ${t('palette.shortcut')}` : view === 'catalog' ? t('config.templateHint') : t(view === 'media' ? 'media.subtitle' : view === 'config' ? 'config.subtitle' : view === 'quick' ? 'quick.subtitle' : 'relay.subtitle')}</p>
-              </div>
-              <button type="button" className="dmp-close" onClick={() => close()} aria-label={t('palette.close')}>×</button>
+          <section ref={dialogRef} className="dmp-dialog" role="dialog" aria-modal="true" aria-label={dialogLabel}>
+            <header className="dmp-topbar">
+              <nav className="dmp-tabs" role="tablist" aria-label={t('tab.label')}>
+                {VIEWS.map(entry => (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={view === entry.id}
+                    data-view={entry.id}
+                    className={`dmp-tab${view === entry.id ? ' is-active' : ''}`}
+                    onClick={() => {
+                      // The tab itself opens the first provider; only the rail names a target.
+                      if (entry.id === 'config') setConfigTarget(null)
+                      changeView(entry.id)
+                    }}
+                  >
+                    <Icon name={entry.icon} />
+                    <span>{t(entry.label)}</span>
+                  </button>
+                ))}
+              </nav>
+              {toolView !== null
+                ? <p className="dmp-topbar-copy">{t(TOOL_VIEW_COPY[toolView].subtitle)}</p>
+                : <span className="dmp-topbar-hint" aria-hidden="true"><kbd>Alt+M</kbd><kbd>Esc</kbd></span>}
+              <button type="button" className="dmp-close" onClick={() => close()} aria-label={t('palette.close')}><Icon name="close" size={16} /></button>
             </header>
 
-            {view === 'models' && <div className="dmp-search-wrap">
-              <svg className="dmp-search-icon" viewBox="0 0 15 15" width="15" height="15" aria-hidden="true" focusable="false">
-                <circle cx="6.5" cy="6.5" r="4.6" fill="none" stroke="currentColor" strokeWidth="1.6" />
-                <line x1="10.2" y1="10.2" x2="13.6" y2="13.6" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
-              </svg>
-              <input
-                ref={searchRef}
-                value={query}
-                onChange={(event) => setQuery(event.currentTarget.value)}
-                placeholder={t('palette.search')}
-                aria-label={t('palette.search')}
-                title={t('palette.searchHint')}
-              />
-              {query !== '' && <button type="button" onClick={() => setQuery('')} aria-label={t('palette.clear')}>×</button>}
-            </div>}
-
-            {view === 'models' && query === '' && <p className="dmp-search-help">{t('palette.searchHint')}</p>}
-
-            {view === 'models' && <div className="dmp-model-filters">
-              <label>{t('palette.capability')}
-                <select value={capability} onChange={event => setCapability(event.currentTarget.value as typeof capability)}>
-                  <option value="all">{t('palette.capabilityAll')}</option>
-                  <option value="reasoning">{t('palette.capabilityReasoning')}</option>
-                  <option value="free">{t('palette.capabilityFree')}</option>
+            {view === 'models' && (
+              <div className="dmp-toolbar">
+                <div className="dmp-search">
+                  <Icon name="search" size={15} />
+                  <input
+                    ref={searchRef}
+                    value={query}
+                    onChange={event => setQuery(event.currentTarget.value)}
+                    placeholder={t('palette.search')}
+                    aria-label={t('palette.search')}
+                    title={t('palette.searchHint')}
+                  />
+                  {query !== '' && <button type="button" onClick={() => setQuery('')} aria-label={t('palette.clear')}>×</button>}
+                </div>
+                <div className="dmp-segments" role="radiogroup" aria-label={t('palette.capability')}>
+                  {CAPABILITIES.map(entry => (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={capability === entry.id}
+                      className={`dmp-segment${capability === entry.id ? ' is-active' : ''}`}
+                      onClick={() => setCapability(entry.id)}
+                    >{t(entry.label)}</button>
+                  ))}
+                </div>
+                <select
+                  className="dmp-sort"
+                  value={sort}
+                  aria-label={t('palette.sort')}
+                  title={t('palette.sort')}
+                  onChange={event => setSort(event.currentTarget.value as RowSort)}
+                >
+                  {SORTS.map(entry => <option key={entry.id} value={entry.id}>{t(entry.label)}</option>)}
                 </select>
-              </label>
-              <label>{t('palette.sort')}
-                <select value={sort} onChange={event => setSort(event.currentTarget.value as typeof sort)}>
-                  <option value="recommended">{t('palette.sortRecommended')}</option>
-                  <option value="name">{t('palette.sortName')}</option>
-                  <option value="provider">{t('palette.sortProvider')}</option>
-                </select>
-              </label>
-              {hasFilters && <button type="button" className="dmp-reset-filters" onClick={resetFilters}>{t('palette.resetFilters')}</button>}
-              <span role="status">{t('palette.resultCount', { count: rows.length })}</span>
-            </div>}
+                {providerId === null && (
+                  <button
+                    type="button"
+                    className={`dmp-toggle${merge ? ' is-on' : ''}`}
+                    aria-pressed={merge}
+                    title={t(merge ? 'palette.mergeDuplicatesHint' : 'palette.mergeDuplicates')}
+                    onClick={() => setMerge(!merge)}
+                  >
+                    <Icon name="merge" size={15} />
+                    <span>{t('palette.mergeDuplicates')}</span>
+                  </button>
+                )}
+                <span className="dmp-toolbar-count" role="status">{t('palette.resultCount', { count: rows.length })}</span>
+              </div>
+            )}
 
-            {(error !== null || view === 'models' && snapshot.error !== null) && (
-              <div className="dmp-error">
-                <span>{error ?? snapshot.error}</span>
+            {(view === 'models' || view === 'quick') && error !== null && (
+              <div className="dmp-banner is-error" role="alert">
+                <span>{error}</span>
+                <button type="button" onClick={() => setError(null)} aria-label={t('palette.close')}>×</button>
+              </div>
+            )}
+            {view === 'models' && snapshot.error !== null && (
+              <div className="dmp-banner is-error" role="alert">
+                <span>{snapshot.error}</span>
                 <button type="button" onClick={load}>{t('palette.retry')}</button>
               </div>
             )}
-
             {providerRefresh?.phase === 'ok' && providerRefresh.note !== undefined && (
-              <div className="dmp-status" role="status">{providerRefresh.note}</div>
+              <div className="dmp-banner is-ok" role="status">{providerRefresh.note}</div>
             )}
 
             {laneQueryOptions !== null && (
-              <div className="dmp-prune-card" role="dialog" aria-label={t('palette.queryPrefTitle')}>
-                <div className="dmp-prune-head">
+              <div className="dmp-card is-warn" role="dialog" aria-label={t('palette.queryPrefTitle')}>
+                <div className="dmp-card-head">
                   <strong>{t('palette.queryPrefTitle')}</strong>
                   <button type="button" onClick={() => setLaneQueryOptions(null)} aria-label={t('palette.close')}>×</button>
                 </div>
                 <p>{t('palette.queryPrefHint')}</p>
-                <div className="dmp-prune-row as-toggle">
-                  <button type="button" className={laneQueryOptions.stale ? 'is-on' : ''} onClick={() => setLaneQueryOptions(current => current === null ? current : { ...current, stale: !current.stale })}>
-                    {t('palette.queryPrefStale')}{laneQueryOptions.stale ? ' ✓' : ''}
-                  </button>
-                  <button type="button" className={laneQueryOptions.nonReasoning ? 'is-on' : ''} onClick={() => setLaneQueryOptions(current => current === null ? current : { ...current, nonReasoning: !current.nonReasoning })}>
-                    {t('palette.queryPrefNonReasoning')}{laneQueryOptions.nonReasoning ? ' ✓' : ''}
-                  </button>
+                <div className="dmp-choice-row">
+                  {([['stale', 'palette.queryPrefStale'], ['nonReasoning', 'palette.queryPrefNonReasoning']] as const).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      role="checkbox"
+                      aria-checked={laneQueryOptions[key]}
+                      className={`dmp-choice${laneQueryOptions[key] ? ' is-on' : ''}`}
+                      onClick={() => setLaneQueryOptions(current => current === null ? current : { ...current, [key]: !current[key] })}
+                    >
+                      <span className="dmp-checkbox" aria-hidden="true">{laneQueryOptions[key] ? <Icon name="check" size={12} /> : null}</span>
+                      {t(label)}
+                    </button>
+                  ))}
                 </div>
-                <div className="dmp-prune-foot">
-                  <button type="button" onClick={() => setLaneQueryOptions(null)}>{t('palette.cancel')}</button>
-                  <button type="button" className="dmp-media-primary" onClick={() => { if (laneQueryOptions !== null) void runLaneRefresh({ excludeStale: laneQueryOptions.stale, excludeNonReasoning: laneQueryOptions.nonReasoning }) }}>
+                <div className="dmp-card-foot">
+                  <button type="button" className="dmp-btn" onClick={() => setLaneQueryOptions(null)}>{t('palette.cancel')}</button>
+                  <button type="button" className="dmp-btn is-primary" onClick={() => { if (laneQueryOptions !== null) void runLaneRefresh({ excludeStale: laneQueryOptions.stale, excludeNonReasoning: laneQueryOptions.nonReasoning }) }}>
                     {t('palette.queryRun')}
                   </button>
                 </div>
@@ -842,283 +970,283 @@ export function ModelPalette({ locked, available, directory, load, select, api, 
             )}
 
             {prunePrompt !== null && (prunePrompt.missing.length > 0 || prunePrompt.unsupported.length > 0) && (
-              <div className="dmp-prune-card" role="dialog" aria-label={t('palette.pruneTitle')}>
-                <div className="dmp-prune-head">
+              <div className="dmp-card is-warn" role="dialog" aria-label={t('palette.pruneTitle')}>
+                <div className="dmp-card-head">
                   <strong>{t('palette.pruneTitle')}</strong>
                   <button type="button" onClick={() => setPrunePrompt(null)} aria-label={t('palette.close')}>×</button>
                 </div>
                 <p>{t('palette.pruneHint')}</p>
                 {prunePrompt.missing.length > 0 && (
-                  <div className="dmp-prune-row">
-                    <span><em>{t('palette.pruneMissing', { count: prunePrompt.missing.length })}</em><small>{laneModelNames(prunePrompt.missing, snapshot)}</small></span>
-                    <button type="button" onClick={() => void confirmPrune(prunePrompt.missing)}>{t('palette.pruneDelete')}</button>
+                  <div className="dmp-card-row">
+                    <span><em>{t('palette.pruneMissing', { count: prunePrompt.missing.length })}</em><small>{laneModelNames(prunePrompt.missing, groups)}</small></span>
+                    <button type="button" className="dmp-btn is-danger" onClick={() => void confirmPrune(prunePrompt.missing)}>{t('palette.pruneDelete')}</button>
                   </div>
                 )}
                 {prunePrompt.unsupported.length > 0 && (
-                  <div className="dmp-prune-row">
-                    <span><em>{t('palette.pruneUnsupported', { count: prunePrompt.unsupported.length })}</em><small>{laneModelNames(prunePrompt.unsupported, snapshot)}</small></span>
-                    <button type="button" onClick={() => void confirmPrune(prunePrompt.unsupported)}>{t('palette.pruneDelete')}</button>
+                  <div className="dmp-card-row">
+                    <span><em>{t('palette.pruneUnsupported', { count: prunePrompt.unsupported.length })}</em><small>{laneModelNames(prunePrompt.unsupported, groups)}</small></span>
+                    <button type="button" className="dmp-btn is-danger" onClick={() => void confirmPrune(prunePrompt.unsupported)}>{t('palette.pruneDelete')}</button>
                   </div>
                 )}
-                <div className="dmp-prune-foot">
-                  <button type="button" className="dmp-media-primary" onClick={() => setPrunePrompt(null)}>{t('palette.pruneKeepAll')}</button>
+                <div className="dmp-card-foot">
+                  <button type="button" className="dmp-btn is-primary" onClick={() => setPrunePrompt(null)}>{t('palette.pruneKeepAll')}</button>
                 </div>
               </div>
             )}
 
-            <div className="dmp-body" style={{ gridTemplateColumns: `${railWidth}px 5px minmax(0, 1fr)` }}>
-              <nav className="dmp-providers" aria-label={t('palette.providers')}>
-                <div className="dmp-rail-scroll">
-                  <div className="dmp-provider-group-label">{t('palette.sectionModels')}</div>
-                  <button
-                    type="button"
-                    className={view === 'models' && providerId === null && quickFilter === 'all' ? 'is-active' : ''}
-                    onClick={() => { if (changeView('models')) resetFilters() }}
-                  >
-                    <span className="dmp-rail-icon" aria-hidden="true">☰</span>
-                    <span>{t('palette.allModels')}</span><small>{choices.length}</small>
-                  </button>
-                  <div className={`dmp-provider-item is-free-lane${view === 'models' && providerId === FREE_LANE_PROVIDER_ID ? ' is-selected' : ''}`}>
+            {/* The rail keeps its stored width but always leaves the list about 380px in narrow windows. */}
+            <div className="dmp-body" style={view === 'models' ? { gridTemplateColumns: `min(${railWidth}px, max(170px, calc(100% - 380px))) 5px minmax(0, 1fr)` } : undefined}>
+              {view === 'models' && <>
+                <nav className="dmp-rail" aria-label={t('palette.providers')}>
+                  <div className="dmp-rail-scroll">
                     <button
                       type="button"
-                      className={`dmp-rail-free-lane${view === 'models' && providerId === FREE_LANE_PROVIDER_ID ? ' is-active' : ''}`}
-                      onClick={() => { if (changeView('models')) { setProviderId(FREE_LANE_PROVIDER_ID); setQuickFilter('all') } }}
-                      title={t('palette.freeLaneHint')}
+                      className={`dmp-rail-item${providerId === null && quickFilter === 'all' ? ' is-active' : ''}`}
+                      onClick={() => { if (changeView('models')) resetFilters() }}
                     >
-                      <span className="dmp-rail-icon"><ProviderIcon id="free" size={14} colored /></span>
-                      <span>{t('palette.freeLaneName')}</span>
-                      <small>{freeLaneGroup?.models.length ?? 0}</small>
-                      <em className="dmp-rail-free">FREE</em>
+                      <span className="dmp-rail-icon"><Icon name="all" size={15} /></span>
+                      <span className="dmp-rail-label">{t('palette.allModels')}</span>
+                      <small>{allRows.length}</small>
+                    </button>
+                    <div className="dmp-provider-item is-free-lane">
+                      <button
+                        type="button"
+                        className={`dmp-rail-item is-free-lane${providerId === FREE_LANE_PROVIDER_ID ? ' is-active' : ''}`}
+                        onClick={() => { if (changeView('models')) { setProviderId(FREE_LANE_PROVIDER_ID); setQuickFilter('all') } }}
+                        title={t('palette.freeLaneHint')}
+                      >
+                        <span className="dmp-rail-icon"><ProviderIcon id="free" size={15} colored /></span>
+                        <span className="dmp-rail-label">{laneName}</span>
+                        <small>{freeLaneGroup?.models.length ?? 0}</small>
+                        <em className="dmp-pill is-free">FREE</em>
+                      </button>
+                      <button
+                        type="button"
+                        className={`dmp-provider-refresh${providerRefresh?.id === FREE_LANE_PROVIDER_ID && providerRefresh.phase === 'busy' ? ' is-busy' : providerRefresh?.id === FREE_LANE_PROVIDER_ID && providerRefresh.phase === 'ok' ? ' is-done' : ''}`}
+                        disabled={selectionDisabled || providerRefresh?.id === FREE_LANE_PROVIDER_ID && providerRefresh.phase === 'busy'}
+                        title={t('palette.freeRefresh', { provider: laneName })}
+                        aria-label={t('palette.freeRefresh', { provider: laneName })}
+                        onClick={() => { if (freeLaneGroup !== undefined) void refreshProviderFreeModels(freeLaneGroup) }}
+                      ><Icon name="refresh" size={14} /></button>
+                    </div>
+                    <button
+                      type="button"
+                      className={`dmp-rail-item${providerId === null && quickFilter === 'favorites' ? ' is-active' : ''}`}
+                      onClick={() => { if (changeView('models')) { setProviderId(null); setQuickFilter('favorites') } }}
+                    >
+                      <span className="dmp-rail-icon"><Icon name="star" size={15} /></span>
+                      <span className="dmp-rail-label">{t('palette.favorites')}</span>
+                      <small>{favoriteCount}</small>
                     </button>
                     <button
                       type="button"
-                      className={`dmp-provider-refresh${providerRefresh?.id === FREE_LANE_PROVIDER_ID && providerRefresh.phase === 'busy' ? ' is-busy' : providerRefresh?.id === FREE_LANE_PROVIDER_ID && providerRefresh.phase === 'ok' ? ' is-done' : ''}`}
-                      disabled={selectionDisabled || providerRefresh?.id === FREE_LANE_PROVIDER_ID && providerRefresh.phase === 'busy'}
-                      title={t('palette.freeRefresh', { provider: t('palette.freeLaneName') })}
-                      aria-label={t('palette.freeRefresh', { provider: t('palette.freeLaneName') })}
-                      onClick={() => { if (freeLaneGroup !== undefined) void refreshProviderFreeModels(freeLaneGroup) }}
-                    >⟳</button>
-                  </div>
-                  <button
-                    type="button"
-                    className={view === 'models' && providerId === null && quickFilter === 'favorites' ? 'is-active' : ''}
-                    onClick={() => { if (changeView('models')) { setProviderId(null); setQuickFilter('favorites') } }}
-                  >
-                    <span className="dmp-rail-icon" aria-hidden="true">★</span>
-                    <span>{t('palette.favorites')}</span><small>{favoriteCount}</small>
-                  </button>
-                  <button
-                    type="button"
-                    className={view === 'models' && providerId === null && quickFilter === 'recents' ? 'is-active' : ''}
-                    onClick={() => { if (changeView('models')) { setProviderId(null); setQuickFilter('recents') } }}
-                  >
-                    <span className="dmp-rail-icon" aria-hidden="true">
-                      <svg viewBox="0 0 12 12" width="12" height="12" focusable="false"><circle cx="6" cy="6" r="4.6" fill="none" stroke="currentColor" strokeWidth="1.4" /><path d="M6 3.6V6l1.8 1.4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
-                    </span>
-                    <span>{t('palette.recents')}</span><small>{recentCount}</small>
-                  </button>
-                  <div className="dmp-provider-divider" />
-                  <div className="dmp-provider-group-label">{t('palette.configuredProviders')}</div>
-                  {providers.filter(provider => provider.id !== FREE_LANE_PROVIDER_ID).map((provider) => {
-                    const refreshable = providerHasFreeModels(provider.id, provider.models.map(model => model.id))
-                    const refreshState = providerRefresh?.id === provider.id ? providerRefresh : null
-                    return (
-                      <div key={provider.id} className="dmp-provider-item">
-                        <button
-                          type="button"
-                          className={view === 'models' && providerId === provider.id ? 'is-active' : ''}
-                          onClick={() => { if (changeView('models')) { setProviderId(provider.id); setQuickFilter('all') } }}
-                          title={`${provider.name} · ${provider.id}`}
-                        >
-                          <span className="dmp-rail-icon"><ProviderIcon id={providerMeta(provider.id).icon} size={14} colored /></span>
-                          <span>{provider.name}</span><small>{provider.models.length}</small>
-                        </button>
-                        {refreshable && (
+                      className={`dmp-rail-item${providerId === null && quickFilter === 'recents' ? ' is-active' : ''}`}
+                      onClick={() => { if (changeView('models')) { setProviderId(null); setQuickFilter('recents') } }}
+                    >
+                      <span className="dmp-rail-icon"><Icon name="history" size={15} /></span>
+                      <span className="dmp-rail-label">{t('palette.recents')}</span>
+                      <small>{recentCount}</small>
+                    </button>
+                    <div className="dmp-rail-divider" />
+                    <div className="dmp-rail-label-group">{t('palette.configuredProviders')}</div>
+                    {providers.filter(provider => provider.id !== FREE_LANE_PROVIDER_ID).map((provider) => {
+                      const refreshable = providerHasFreeModels(provider.id, provider.models.map(model => model.id))
+                      const refreshState = providerRefresh?.id === provider.id ? providerRefresh : null
+                      const counts = countChatModels(provider.models.map(model => model.id))
+                      return (
+                        <div key={provider.id} className="dmp-provider-item">
                           <button
                             type="button"
-                            className={`dmp-provider-refresh${refreshState?.phase === 'busy' ? ' is-busy' : refreshState?.phase === 'ok' ? ' is-done' : ''}`}
-                            disabled={selectionDisabled || refreshState?.phase === 'busy'}
-                            title={t('palette.freeRefresh', { provider: provider.name })}
-                            aria-label={t('palette.freeRefresh', { provider: provider.name })}
-                            onClick={() => void refreshProviderFreeModels(provider)}
-                          >⟳</button>
-                        )}
-                      </div>
-                    )
-                  })}
-                </div>
-                <div className="dmp-rail-tools" role="group" aria-label={t('palette.sectionTools')}>
-                  <button type="button" className={view === 'config' ? ' is-active' : ''} onClick={() => changeView('config')} title={t('config.nav')}>
-                    <span aria-hidden="true">⚙</span><small>{t('config.navShort')}</small>
-                  </button>
-                  <button type="button" className={view === 'catalog' ? ' is-active' : ''} onClick={() => changeView('catalog')} title={t('palette.navCatalog')}>
-                    <span aria-hidden="true">＋</span><small>{t('palette.navCatalogShort')}</small>
-                  </button>
-                  <button type="button" className={view === 'relay' ? ' is-active' : ''} onClick={() => changeView('relay')} title={t('relay.nav')}>
-                    <span aria-hidden="true">↗</span><small>{t('relay.navShort')}</small>
-                  </button>
-                  <button type="button" className={view === 'media' ? ' is-active' : ''} onClick={() => changeView('media')} title={t('media.nav')}>
-                    <span aria-hidden="true"><svg viewBox="0 0 12 12" width="13" height="13" focusable="false"><path d="M2 2h3.4v3.4H2V2Zm4.6 0H10v3.4H6.6V2ZM2 6.6h3.4V10H2V6.6Zm4.6 0H10V10H6.6V6.6Z" fill="currentColor" /></svg></span><small>{t('media.navShort')}</small>
-                  </button>
-                  <button type="button" className={view === 'quick' ? ' is-active' : ''} onClick={() => changeView('quick')} title={t('quick.nav')}>
-                    <span aria-hidden="true"><svg viewBox="0 0 12 12" width="13" height="13" focusable="false"><path d="M7 1.5 2.8 6.8h2.6L4.9 10.5l4.3-5.3H6.6L7 1.5Z" fill="currentColor" /></svg></span><small>{t('quick.navShort')}</small>
-                  </button>
-                </div>
-              </nav>
+                            className={`dmp-rail-item${providerId === provider.id ? ' is-active' : ''}`}
+                            onClick={() => { if (changeView('models')) { setProviderId(provider.id); setQuickFilter('all') } }}
+                            title={`${provider.name} · ${provider.id}`}
+                          >
+                            <span className="dmp-rail-icon"><ProviderIcon id={providerMeta(provider.id).icon} label={provider.name} size={15} colored /></span>
+                            <span className="dmp-rail-label">{provider.name}</span>
+                            <small>{counts.chat}</small>
+                          </button>
+                          {refreshable && (
+                            <button
+                              type="button"
+                              className={`dmp-provider-refresh${refreshState?.phase === 'busy' ? ' is-busy' : refreshState?.phase === 'ok' ? ' is-done' : ''}`}
+                              disabled={selectionDisabled || refreshState?.phase === 'busy'}
+                              title={t('palette.freeRefresh', { provider: provider.name })}
+                              aria-label={t('palette.freeRefresh', { provider: provider.name })}
+                              onClick={() => void refreshProviderFreeModels(provider)}
+                            ><Icon name="refresh" size={14} /></button>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                </nav>
+                <div
+                  className="dmp-rail-resizer"
+                  role="separator"
+                  aria-orientation="vertical"
+                  aria-label={t('palette.railResize')}
+                  title={t('palette.railResizeHint')}
+                  onPointerDown={onRailResizeStart}
+                  onPointerMove={onRailResizeMove}
+                  onPointerUp={onRailResizeEnd}
+                  onPointerCancel={onRailResizeEnd}
+                  onDoubleClick={() => setRailWidth(RAIL_WIDTH_DEFAULT)}
+                />
+              </>}
 
-              <div
-                className="dmp-rail-resizer"
-                role="separator"
-                aria-orientation="vertical"
-                aria-label={t('palette.railResize')}
-                title={t('palette.railResizeHint')}
-                onPointerDown={onRailResizeStart}
-                onPointerMove={onRailResizeMove}
-                onPointerUp={onRailResizeEnd}
-                onPointerCancel={onRailResizeEnd}
-                onDoubleClick={() => setRailWidth(RAIL_WIDTH_DEFAULT)}
-              />
-
-              {view === 'quick' ? (
-                <QuickProfilesPanel profiles={quickProfiles} current={snapshot.current} choices={choices} busy={selectionDisabled}
-                  onChange={setQuickProfiles} onActivate={selection => void activate(selection)} onReload={load} t={t} />
-              ) : view === 'media' ? (
-                <MediaPanel t={t} />
-              ) : view === 'config' || view === 'catalog' ? (
-                <ConfigPanel api={api} isLoopback={isLoopback} mode={view} onSwitchMode={next => changeView(next)} onLeaveGuardChange={registerLeaveGuard} t={t} />
-              ) : view === 'relay' ? (
-                <RelayPanel onOpenConfig={() => changeView('config')} t={t} />
-              ) : <main className="dmp-results">
+              {view === 'models' ? <main className="dmp-results">
+                <div className="dmp-narrow-rail" role="tablist" aria-label={t('palette.providers')}>
+                  <button type="button" className={`dmp-chip${providerId === null && quickFilter === 'all' ? ' is-active' : ''}`} onClick={() => { resetFilters() }}>{t('palette.allModels')}<small>{allRows.length}</small></button>
+                  <button type="button" className={`dmp-chip${providerId === FREE_LANE_PROVIDER_ID ? ' is-active' : ''}`} onClick={() => { setProviderId(FREE_LANE_PROVIDER_ID); setQuickFilter('all') }}><ProviderIcon id="free" size={12} colored />{laneName}</button>
+                  <button type="button" className={`dmp-chip${providerId === null && quickFilter === 'favorites' ? ' is-active' : ''}`} onClick={() => { setProviderId(null); setQuickFilter('favorites') }}><Icon name="star" size={12} />{t('palette.favorites')}<small>{favoriteCount}</small></button>
+                  {providers.filter(provider => provider.id !== FREE_LANE_PROVIDER_ID).map(provider => (
+                    <button key={provider.id} type="button" className={`dmp-chip${providerId === provider.id ? ' is-active' : ''}`} onClick={() => { setProviderId(provider.id); setQuickFilter('all') }}>
+                      <ProviderIcon id={providerMeta(provider.id).icon} label={provider.name} size={13} colored />
+                      {provider.name}
+                    </button>
+                  ))}
+                </div>
                 {(() => {
-                  const selectedProvider = providerId === null ? undefined : snapshot.groups.find(group => group.id === providerId)
+                  // The head names the selected provider and carries its two actions:
+                  // open its editor, and (when it has free models) refresh them.
                   if (selectedProvider === undefined) return null
-                  const isFreeLane = selectedProvider.id === FREE_LANE_PROVIDER_ID
-                  const displayName = isFreeLane ? t('palette.freeLaneName') : selectedProvider.name
-                  const refreshable = providerHasFreeModels(selectedProvider.id, selectedProvider.models.map(model => model.id))
+                  const isLane = selectedProvider.id === FREE_LANE_PROVIDER_ID
+                  const name = isLane ? laneName : selectedProvider.name
                   const refreshState = providerRefresh?.id === selectedProvider.id ? providerRefresh : null
-                  if (!refreshable) return null
+                  const refreshable = providerHasFreeModels(selectedProvider.id, selectedProvider.models.map(model => model.id))
                   return (
-                    <div className="dmp-provider-header">
-                      <span className="dmp-rail-icon"><ProviderIcon id={providerMeta(selectedProvider.id).icon} size={14} colored /></span>
-                      <strong>{displayName}</strong>
-                      <small>{selectedProvider.models.length}</small>
-                      <button
-                        type="button"
-                        className={`dmp-provider-header-refresh${refreshState?.phase === 'busy' ? ' is-busy' : refreshState?.phase === 'ok' ? ' is-done' : ''}`}
-                        disabled={selectionDisabled || refreshState?.phase === 'busy'}
-                        title={t('palette.freeRefresh', { provider: displayName })}
-                        onClick={() => void refreshProviderFreeModels(selectedProvider)}
-                      >
-                        <span aria-hidden="true">⟳</span>
-                        {refreshState?.phase === 'busy' ? t('palette.freeRefreshRunning') : t('palette.freeRefreshShort')}
-                      </button>
+                    <div className="dmp-list-head">
+                      <span className="dmp-rail-icon"><ProviderIcon id={providerMeta(selectedProvider.id).icon} label={name} size={15} colored /></span>
+                      <strong>{name}</strong>
+                      <small>{t('palette.modelCount', { count: rows.length })}</small>
+                      {!isLane && (
+                        <button
+                          type="button"
+                          className="dmp-list-config"
+                          disabled={selectionDisabled}
+                          title={t('palette.configureProvider', { provider: name })}
+                          aria-label={t('palette.configureProvider', { provider: name })}
+                          onClick={() => openProviderConfig(selectedProvider.id)}
+                        >
+                          <Icon name="providers" size={14} />
+                          {t('palette.configure')}
+                        </button>
+                      )}
+                      {refreshable && (
+                        <button
+                          type="button"
+                          className={`dmp-list-refresh${refreshState?.phase === 'busy' ? ' is-busy' : refreshState?.phase === 'ok' ? ' is-done' : ''}`}
+                          disabled={selectionDisabled || refreshState?.phase === 'busy'}
+                          title={t('palette.freeRefresh', { provider: name })}
+                          onClick={() => void refreshProviderFreeModels(selectedProvider)}
+                        >
+                          <Icon name="refresh" size={14} />
+                          {refreshState?.phase === 'busy' ? t('palette.freeRefreshRunning') : t('palette.freeRefreshShort')}
+                        </button>
+                      )}
                     </div>
                   )
                 })()}
-                {snapshot.status === 'loading' && results.length === 0 && <div className="dmp-empty">{t('palette.loading')}</div>}
-                {snapshot.status !== 'loading' && results.length === 0 && <div className="dmp-empty"><span>{t('palette.empty')}</span><button type="button" onClick={resetFilters}>{t('palette.resetFilters')}</button></div>}
+                {snapshot.status === 'loading' && rows.length === 0 && <div className="dmp-empty">{t('palette.loading')}</div>}
+                {snapshot.status !== 'loading' && rows.length === 0 && <div className="dmp-empty"><span>{t('palette.empty')}</span><small>{t('palette.searchHint')}</small>{hasFilters && <button type="button" className="dmp-btn" onClick={resetFilters}>{t('palette.resetFilters')}</button>}</div>}
                 {(() => {
-                  let choiceIndex = 0
-                  return displayedItems.map(item => {
+                  let index = 0
+                  return displayed.map(item => {
                     if (item.kind === 'header') {
-                      const collapsed = collapsedGroups.has(item.group.provider.id)
-                      const isFreeLane = item.group.provider.id === FREE_LANE_PROVIDER_ID
+                      const collapsed = collapsedGroups.has(item.group.key)
+                      const isLane = item.group.key === FREE_LANE_PROVIDER_ID
                       return (
-                        <div key={`header:${item.group.provider.id}`} className={`dmp-group-header${collapsed ? ' is-collapsed' : ''}`}>
-                          <button type="button" onClick={() => toggleGroupCollapsed(item.group.provider.id)} aria-expanded={!collapsed}>
-                            <span className="dmp-rail-icon"><ProviderIcon id={providerMeta(item.group.provider.id).icon} size={13} colored /></span>
-                            <strong>{isFreeLane ? t('palette.freeLaneName') : item.group.provider.name}</strong>
-                            <small>{item.group.choices.length}</small>
-                            {isFreeLane && <em className="dmp-rail-free">FREE</em>}
-                            <svg className="dmp-group-chevron" viewBox="0 0 10 6" width="10" height="6" aria-hidden="true" focusable="false">
-                              <path d="M1 1.2 5 5.2 9 1.2" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-                            </svg>
+                        <div key={`header:${item.group.key}`} className={`dmp-group${collapsed ? ' is-collapsed' : ''}`}>
+                          <button type="button" onClick={() => toggleGroupCollapsed(item.group.key)} aria-expanded={!collapsed}>
+                            <span className="dmp-rail-icon"><ProviderIcon id={item.group.icon} label={isLane ? laneName : item.group.label} size={14} colored /></span>
+                            <strong>{isLane ? laneName : item.group.key === 'other' ? t('palette.vendorOther') : item.group.label}</strong>
+                            <small>{item.group.rows.length}</small>
+                            {isLane && <em className="dmp-pill is-free">FREE</em>}
+                            <Icon name="chevron" size={14} className="dmp-group-chevron" />
                           </button>
                         </div>
                       )
                     }
-                    const choice = item.choice
-                    const index = choiceIndex++
-                    const isCurrent = snapshot.current?.provider === choice.provider.id && snapshot.current.model === choice.model.id
-                    const isFavorite = favorites.includes(choice.key)
-                    const isRecent = recents.includes(choice.key)
-                    const isFree = isFreeChoice(choice.provider.id, choice.model.id)
-                    return (
-                      <div
-                        key={choice.key}
-                        className={`dmp-result${index === cursor ? ' is-cursor' : ''}${isCurrent ? ' is-current' : ''}`}
-                        onMouseEnter={() => setCursor(index)}
-                      >
-                        <button
-                          ref={(node) => { rowRefs.current[index] = node }}
-                          type="button"
-                          className="dmp-result-select"
-                          disabled={selectionDisabled}
-                          onClick={() => void choose(choice)}
-                        >
-                          <span className="dmp-result-main">
-                            <span className="dmp-result-title">
-                              {choice.model.name}
-                              {(() => {
-                                const badge = badges.get(choice.key)
-                                return (
-                                  <span className="dmp-result-badges">
-                                    {isFree && <em className="is-free">free</em>}
-                                    {badge?.image && <em title="vision">👁</em>}
-                                    {badge?.context !== undefined && <em>{formatTokenCount(badge.context)}</em>}
-                                    {badge?.output !== undefined && <em>↩{formatTokenCount(badge.output)}</em>}
-                                  </span>
-                                )
-                              })()}
-                              {isCurrent && <em>{t('palette.current')}</em>}
-                              {isRecent && !isCurrent && <em>{t('palette.recent')}</em>}
-                            </span>
-                            <span className="dmp-result-meta">
-                              <strong>{choice.provider.id === FREE_LANE_PROVIDER_ID ? t('palette.freeLaneName') : choice.provider.name}</strong>
-                              <span>{choice.model.id}</span>
-                            </span>
-                            {choice.model.description !== undefined && <span className="dmp-result-description">{choice.model.description}</span>}
-                          </span>
-                          {choice.model.reasoning !== undefined && <span className="dmp-reasoning" title={t('palette.capabilityReasoning')}>R</span>}
-                        </button>
-                        <button
-                          type="button"
-                          className={`dmp-star${isFavorite ? ' is-favorite' : ''}`}
-                          title={t(isFavorite ? 'favorite.remove' : 'favorite.add')}
-                          aria-label={t(isFavorite ? 'favorite.remove' : 'favorite.add')}
-                          onClick={() => setFavorites(toggleFavorite(favorites, choice.key))}
-                        >★</button>
-                      </div>
-                    )
+                    const row = item.row
+                    const position = index++
+                    const isCurrent = snapshot.current !== null && row.routes.some(route => route.choice.provider.id === snapshot.current!.provider && route.choice.model.id === snapshot.current!.model)
+                    const isFavorite = row.routes.some(route => favorites.includes(route.choice.key))
+                    return <RowItem
+                      key={row.key}
+                      row={row}
+                      index={position}
+                      isCursor={position === cursor}
+                      isCurrent={isCurrent}
+                      isFavorite={isFavorite}
+                      isRecent={row.routes.some(route => recents.includes(route.choice.key))}
+                      badges={badges}
+                      showProvider={showProvider}
+                      disabled={selectionDisabled}
+                      freeLaneName={laneName}
+                      currentLabel={t('palette.current')}
+                      recentLabel={t('palette.recent')}
+                      reasoningLabel={t('palette.reasoningBadge')}
+                      pickLabel={t('palette.routePick')}
+                      countLabel={t('palette.routeCount', { count: row.routes.length })}
+                      kindLabel={row.kind === 'chat' ? undefined : t(`modelKind.${row.kind}`)}
+                      visionLabel={t('config.inputTextImage')}
+                      contextLabel={t('config.contextWindow')}
+                      outputLabel={t('config.maxTokens')}
+                      register={registerRow}
+                      onHover={() => setCursor(position)}
+                      onChoose={() => void activate(row.primary.selection)}
+                      onPickRoute={pickRoute}
+                      onToggleFavorite={() => {
+                        if (isFavorite) {
+                          const routeKeys = new Set(row.routes.map(route => route.choice.key))
+                          setFavorites(favorites.filter(key => !routeKeys.has(key)))
+                        } else {
+                          setFavorites(toggleFavorite(favorites, row.primary.key))
+                        }
+                      }}
+                      addFavoriteLabel={t('favorite.add')}
+                      removeFavoriteLabel={t('favorite.remove')}
+                    />
                   })
                 })()}
-                {displayedChoiceCount < rows.length && <button type="button" className="dmp-load-more" onClick={() => setResultLimit(Math.max(resultLimit, cursor + 1) + RESULT_PAGE_SIZE)}>
-                  {t('palette.showMore', { count: rows.length - displayedChoiceCount })}
+                {displayedRowCount < visibleRows.length && <button type="button" className="dmp-load-more" onClick={() => setResultLimit(Math.max(resultLimit, cursor + 1) + RESULT_PAGE_SIZE)}>
+                  {t('palette.showMore', { count: visibleRows.length - displayedRowCount })}
                 </button>}
-              </main>}
+              </main> : view === 'quick' ? (
+                <QuickProfilesPanel profiles={quickProfiles} current={snapshot.current} choices={choices} busy={selectionDisabled}
+                  onChange={setQuickProfiles} onActivate={selection => void activate(selection)} onReload={load} t={t} />
+              ) : view === 'media' ? (
+                <MediaPanel t={t} />
+              ) : view === 'config' ? (
+                <ConfigPanel api={api} isLoopback={isLoopback} initialProviderId={configTarget ?? undefined} onLeaveGuardChange={registerLeaveGuard} t={t} />
+              ) : (
+                <RelayPanel onOpenConfig={() => changeView('config')} t={t} />
+              )}
             </div>
 
-            <footer className="dmp-footer">
-              <div className="dmp-current">
-                <span>{t('palette.current')}</span>
-                <strong>{currentLabel}</strong>
-                {snapshot.current?.provider !== undefined && (
-                  <ProviderIcon id={providerMeta(snapshot.current.provider).icon} size={14} colored />
+            {view === 'models' && (
+              <footer className="dmp-footer">
+                <div className="dmp-current">
+                  <span>{t('palette.current')}</span>
+                  {snapshot.current !== null && (
+                    <ProviderIcon id={providerMeta(snapshot.current.provider).icon} label={providerLabel ?? snapshot.current.provider} size={14} colored />
+                  )}
+                  <strong>{currentLabel}</strong>
+                  {providerLabel !== undefined && <small>{providerLabel}</small>}
+                </div>
+                {hasEffortControl && (
+                  <EffortControl
+                    value={currentEffort}
+                    options={reasoningOptions}
+                    defaultLabel={t('palette.providerDefault')}
+                    label={t('palette.effort')}
+                    disabled={selectionDisabled}
+                    onChange={value => void chooseEffort(value)}
+                  />
                 )}
-                {providerLabel !== undefined && <small>{providerLabel}</small>}
-              </div>
-              {hasEffortControl && (
-                <EffortControl
-                  value={currentEffort}
-                  options={reasoningOptions}
-                  defaultLabel={t('palette.providerDefault')}
-                  label={t('palette.effort')}
-                  disabled={selectionDisabled}
-                  onChange={value => void chooseEffort(value)}
-                />
-              )}
-              {snapshot.failures.length > 0 && <span className="dmp-failures" title={snapshot.failures.map((item) => `${item.name}: ${item.message}`).join('\n')}>{t('palette.failures')} ({snapshot.failures.length})</span>}
-            </footer>
+                {snapshot.failures.length > 0 && <span className="dmp-failures" title={snapshot.failures.map((item) => `${item.name}: ${item.message}`).join('\n')}>{t('palette.failures')} ({snapshot.failures.length})</span>}
+              </footer>
+            )}
           </section>
         </div>,
         document.body,

@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>dsh-model-palette 0.21.1 · DeepSeek Harness 全局模型命令面板</title>
-<meta name="description" content="dsh-model-palette 0.21.1：免登录免费模型线路、Codex 式推理档位、可拖拽侧栏、本地 OpenAI 兼容网关、配置备份与 OpenRouter 媒体工具。" />
+<title>dsh-model-palette 0.24.0 · DeepSeek Harness 全局模型命令面板</title>
+<meta name="description" content="dsh-model-palette 0.24.0：Alt+M 呼出的全局模型命令面板，跨线路合并模型、两栏式供应商配置、滑块式推理档位、免登录免费模型、图像与视频生成，明暗主题跟随宿主。" />
 <link rel="icon" href="icon.svg" type="image/svg+xml" />
 <style>
   :root {
@@ -30,12 +30,12 @@
     --mono: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", Menlo, monospace;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
-  html { scroll-behavior: smooth; }
+  html { scroll-behavior: smooth; scroll-padding-top: 76px; }
   body { font-family: var(--sans); background: var(--paper); color: var(--ink); line-height: 1.7; overflow-x: hidden; }
   ::selection { background: var(--coral-soft); color: var(--coral); }
   a { color: var(--coral); text-decoration: none; }
   a:hover { color: #A94F31; }
-  img { max-width: 100%; display: block; }
+  img { max-width: 100%; display: block; height: auto; }
 
   /* scroll progress */
   #progress { position: fixed; top: 0; left: 0; height: 3px; width: 0; background: linear-gradient(90deg, var(--coral), var(--gold)); z-index: 99; }
@@ -51,7 +51,7 @@
   .nav-links a { padding: 7px 13px; border-radius: 9px; color: var(--ink-2); font-size: 14px; transition: background .18s ease, color .18s ease; }
   .nav-links a:hover { background: var(--coral-soft); color: var(--coral); }
   .nav-version { padding: 3px 10px; border-radius: 999px; background: var(--sage-soft); color: var(--sage); font-size: 12.5px; font-weight: 600; }
-  @media (max-width: 720px) { .nav-links a:not(.nav-cta) { display: none; } }
+  @media (max-width: 720px) { .nav-links a:not(.nav-cta) { display: none; } .nav-version { display: none; } }
   .nav-cta { background: var(--ink); color: var(--paper-2) !important; }
   .nav-cta:hover { background: var(--coral) !important; color: #fff !important; }
 
@@ -65,17 +65,25 @@
 
   /* hero */
   .hero { padding: 150px 0 40px; text-align: center; position: relative; }
-  .hero::before { content: ''; position: absolute; inset: -80px -200px 40px; background: radial-gradient(420px 300px at 18% 20%, var(--coral-soft), transparent 70%), radial-gradient(380px 280px at 85% 12%, var(--sage-soft), transparent 70%); pointer-events: none; }
+  /* The wash stays inside the viewport: a negative horizontal inset here
+   * would make the document wider than the window. */
+  .hero::before { content: ''; position: absolute; inset: -80px 0 40px; background: radial-gradient(420px 300px at 18% 20%, var(--coral-soft), transparent 70%), radial-gradient(380px 280px at 85% 12%, var(--sage-soft), transparent 70%); pointer-events: none; }
   .hero > * { position: relative; }
   .kicker { display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper-2); color: var(--ink-3); font-size: 13px; box-shadow: var(--shadow-sm); }
   .kicker .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--sage); animation: pulse 2.4s ease infinite; }
   @keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(122,139,111,.45); } 50% { box-shadow: 0 0 0 6px rgba(122,139,111,0); } }
   h1 { font-family: var(--serif); font-size: clamp(38px, 6vw, 62px); line-height: 1.16; letter-spacing: -0.5px; margin: 22px 0 14px; font-weight: 700; }
   h1 em { font-style: normal; color: var(--coral); }
-  .hero p.lede { max-width: 620px; margin: 0 auto; color: var(--ink-3); font-size: 17.5px; }
+  .hero p.lede { max-width: 660px; margin: 0 auto; color: var(--ink-3); font-size: 17.5px; }
+
+  /* the palette's five tabs, as a quiet strip */
+  .tabs-strip { margin-top: 20px; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+  .tabs-strip span { padding: 4px 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper-2); color: var(--ink-2); font-size: 13px; transition: transform .2s ease, border-color .2s ease; }
+  .tabs-strip span:hover { transform: translateY(-2px); border-color: #D8CDB6; }
+  .tabs-strip span:first-child { background: var(--coral-soft); border-color: transparent; color: var(--coral); font-weight: 600; }
 
   /* install command */
-  .install { margin: 30px auto 0; max-width: 560px; display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 18px; background: var(--paper-2); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow-sm); }
+  .install { margin: 26px auto 0; max-width: 560px; display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 18px; background: var(--paper-2); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow-sm); }
   .install code { flex: 1; text-align: left; font-family: var(--mono); font-size: 13.5px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .install code .c { color: var(--coral); }
   .copy-btn { flex: none; border: 0; border-radius: 10px; padding: 9px 16px; background: var(--ink); color: var(--paper-2); font: 600 13px var(--sans); cursor: pointer; transition: background .2s ease, transform .15s ease; }
@@ -89,7 +97,7 @@
   .btn-ghost:hover { transform: translateY(-2px); box-shadow: var(--shadow-sm); color: var(--ink); }
 
   /* animated effort meter chip in hero */
-  .meter-chip { display: inline-flex; align-items: center; gap: 10px; margin-top: 26px; padding: 9px 16px; border-radius: 999px; background: var(--paper-2); border: 1px solid var(--line); box-shadow: var(--shadow-sm); color: var(--ink-3); font-size: 13px; }
+  .meter-chip { display: inline-flex; align-items: center; gap: 10px; margin-top: 22px; padding: 9px 16px; border-radius: 999px; background: var(--paper-2); border: 1px solid var(--line); box-shadow: var(--shadow-sm); color: var(--ink-3); font-size: 13px; }
   .meter { display: inline-flex; align-items: flex-end; gap: 3px; height: 18px; }
   .meter b { width: 5px; border-radius: 2px; background: var(--ink-4); transform-origin: bottom; animation: grow 2.8s cubic-bezier(.4,0,.2,1) infinite; }
   .meter b:nth-child(1) { height: 6px; animation-delay: 0s; }
@@ -103,12 +111,20 @@
   .shot:hover { transform: translateY(-5px); box-shadow: 0 8px 20px rgba(31,27,22,.08), 0 30px 70px rgba(31,27,22,.16); }
   .shot img { border-radius: 10px; }
   .shot figcaption { padding: 10px 6px 4px; color: var(--ink-4); font-size: 13px; text-align: center; }
-  .hero-shot { margin: 46px auto 0; max-width: 920px; }
+  .hero-shot { margin: 22px auto 0; max-width: 920px; }
+  #hero-img { transition: opacity .28s ease; }
+
+  /* light / dark switch for the hero shot */
+  .shot-switch { margin-top: 30px; display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper-2); box-shadow: var(--shadow-sm); }
+  .shot-switch button { border: 0; border-radius: 999px; padding: 6px 18px; background: transparent; color: var(--ink-3); font: 600 13px var(--sans); cursor: pointer; transition: background .18s ease, color .18s ease; }
+  .shot-switch button.is-active { background: var(--ink); color: var(--paper-2); }
+  .shot-switch button:not(.is-active):hover { background: var(--coral-soft); color: var(--coral); }
+  :focus-visible { outline: 2px solid var(--coral); outline-offset: 3px; }
 
   /* section headings */
   h2 { font-family: var(--serif); font-size: clamp(26px, 3.6vw, 36px); font-weight: 700; letter-spacing: -0.3px; }
   .sec-head { margin-bottom: 34px; }
-  .sec-head p { color: var(--ink-3); margin-top: 8px; max-width: 560px; }
+  .sec-head p { color: var(--ink-3); margin-top: 8px; max-width: 600px; }
   .sec-head .no { color: var(--coral); font-family: var(--mono); font-size: 13px; letter-spacing: 2px; display: block; margin-bottom: 6px; }
 
   /* feature cards */
@@ -122,6 +138,7 @@
   .card h3 { font-family: var(--serif); font-size: 18.5px; margin-bottom: 8px; }
   .card p { color: var(--ink-3); font-size: 14px; }
   .card .tag { display: inline-block; margin-top: 12px; font-family: var(--mono); font-size: 11.5px; color: var(--coral); background: var(--coral-soft); padding: 2px 9px; border-radius: 6px; }
+  .card:nth-child(even) .tag { color: var(--sage); background: var(--sage-soft); }
 
   /* stats */
   .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
@@ -144,6 +161,7 @@
   .wall { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
   @media (max-width: 820px) { .wall { grid-template-columns: 1fr; } }
   .wall .shot.wide { grid-column: 1 / -1; }
+  .wall .shot.wide img { max-width: 760px; margin: 0 auto; }
 
   footer { margin-top: 70px; border-top: 1px solid var(--line); background: var(--paper-3); }
   .foot { max-width: 1080px; margin: 0 auto; padding: 34px 28px; display: flex; align-items: center; gap: 18px; flex-wrap: wrap; color: var(--ink-4); font-size: 13.5px; }
@@ -154,7 +172,8 @@
     html { scroll-behavior: auto; }
     .reveal { opacity: 1; transform: none; transition: none; }
     .meter b, .kicker .dot { animation: none; }
-    .shot:hover, .card:hover, .btn:hover { transform: none; }
+    .shot:hover, .card:hover, .btn:hover, .tabs-strip span:hover { transform: none; }
+    #hero-img { transition: none; }
   }
 </style>
 </head>
@@ -168,7 +187,7 @@
       <a href="#features">特性</a>
       <a href="#shots">截图</a>
       <a href="#start">快速开始</a>
-      <span class="nav-version">v0.21.1</span>
+      <span class="nav-version">v0.24.0</span>
       <a class="nav-cta" href="https://github.com/Jensen-Yao/dsh-model-palette" target="_blank" rel="noopener">GitHub</a>
     </div>
   </div>
@@ -177,21 +196,30 @@
 <main id="top">
   <!-- HERO -->
   <section class="hero">
-    <span class="kicker reveal in"><span class="dot"></span>已发布 v0.21.1 · 免登录免费线路 + Codex 式推理档位</span>
+    <span class="kicker reveal in"><span class="dot"></span>已发布 v0.24.0 · 整个面板重新设计</span>
     <h1 class="reveal in d1">模型切换，<em>一气呵成</em></h1>
-    <p class="lede reveal in d2">DeepSeek Harness 的全局模型命令面板：Alt+M 随处呼出，跨供应商模糊搜索、收藏分组、免登录免费模型、推理档位一键调节。</p>
+    <p class="lede reveal in d2">DeepSeek Harness 的全局模型命令面板：Alt+M 随处呼出，同一模型的多条线路合并成一行，供应商配置点谁就显示谁，推理档位在输入区下方滑一下就调好。</p>
+    <div class="tabs-strip reveal in d2" aria-label="面板的五个页签">
+      <span>模型</span><span>供应商</span><span>媒体</span><span>中继</span><span>快捷</span>
+    </div>
     <div class="install reveal in d3">
       <code>dsh plugin add <span class="c">github:Jensen-Yao/dsh-model-palette</span></code>
       <button class="copy-btn" id="copy" data-cmd="dsh plugin add github:Jensen-Yao/dsh-model-palette">复制</button>
     </div>
     <div class="hero-ctas reveal in d3">
-      <a class="btn btn-primary" href="https://github.com/Jensen-Yao/dsh-model-palette/releases/tag/v0.21.1" target="_blank" rel="noopener">下载 v0.21.1 ↗</a>
+      <a class="btn btn-primary" href="https://github.com/Jensen-Yao/dsh-model-palette/releases/tag/v0.24.0" target="_blank" rel="noopener">下载 v0.24.0 ↗</a>
       <a class="btn btn-ghost" href="https://github.com/Jensen-Yao/dsh-model-palette/blob/main/README.zh-CN.md" target="_blank" rel="noopener">中文文档</a>
     </div>
-    <div class="meter-chip reveal in d4">推理档位 <span class="meter"><b></b><b></b><b></b><b></b></span> off → low → medium → high → max</div>
+    <div class="meter-chip reveal in d4">推理档位 <span class="meter"><b></b><b></b><b></b><b></b></span> 供应商默认 → low → medium → high</div>
+    <div class="reveal d4">
+      <div class="shot-switch" role="group" aria-label="切换截图主题">
+        <button type="button" class="is-active" data-shot="screenshots/palette-models.png" aria-pressed="true">浅色</button>
+        <button type="button" data-shot="screenshots/palette-dark.png" aria-pressed="false">深色</button>
+      </div>
+    </div>
     <figure class="shot hero-shot reveal d2">
-      <img src="screenshots/palette-models.png" alt="dsh-model-palette 主界面：左侧模型导航，中部按供应商分组的模型列表" width="1440" height="900" />
-      <figcaption>全部模型视图 · 三段式侧栏 · 供应商分组折叠 · 80 行渐进加载</figcaption>
+      <img id="hero-img" src="screenshots/palette-models.png" alt="dsh-model-palette 模型页：顶部五个页签，左侧供应商栏，中部是按厂商分组、跨线路合并的模型列表" width="1740" height="1200" />
+      <figcaption>模型页 · 跨线路合并 · 按厂商分组 · 免登录线路置顶 · 明暗主题跟随宿主</figcaption>
     </figure>
   </section>
 
@@ -200,44 +228,62 @@
     <div class="sec-head reveal">
       <span class="no">01 — FEATURES</span>
       <h2>一把面板，装下所有模型事务</h2>
-      <p>从免登录免费线路到本地 OpenAI 网关，模型相关的一切都收进同一个命令面板。</p>
+      <p>从免登录免费线路到本地 OpenAI 网关，模型相关的一切都收进同一个命令面板的五个页签。</p>
     </div>
     <div class="grid">
       <div class="card reveal">
+        <div class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg></div>
+        <h3>合并重复，一行一个模型</h3>
+        <p>同一模型在多个供应商的线路合并成一行，右侧显示当前线路和其余线路数，点开线路菜单可对比各路容量并切换记住。列表按厂商分组，模型名转成易读形式。</p>
+        <span class="tag">Merge duplicates</span>
+      </div>
+      <div class="card reveal d1">
+        <div class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16M13 9h5M13 13h5"/></svg></div>
+        <h3>供应商配置，点谁显示谁</h3>
+        <p>左栏列出全部供应商，右侧「连接 / 模型 / 高级」表单立刻出现。同模板多密钥自动编号，模型编辑支持即时预置检索，从模型页点「配置供应商」直达。</p>
+        <span class="tag">Master · detail</span>
+      </div>
+      <div class="card reveal d2">
+        <div class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><rect x="3" y="14" width="3.4" height="6" rx="1"/><rect x="8.2" y="10" width="3.4" height="10" rx="1"/><rect x="13.4" y="6" width="3.4" height="14" rx="1"/><rect x="18.6" y="2" width="3.4" height="18" rx="1" opacity=".35"/></svg></div>
+        <h3>滑块式推理档位</h3>
+        <p>输入区的档位胶囊显示档位文字，点开是带档位标签与按比例递增柱状图的滑块控件，贴近窗口底部自动翻到上方；只列出模型声明过的档位。</p>
+        <span class="tag">default → max</span>
+      </div>
+      <div class="card reveal">
         <div class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12v8H4v-8M2 7h20v5H2zM12 21V7M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/></svg></div>
-        <h3>免登录免费模型线路</h3>
-        <p>Kilo + OpenCode 免密聚合，无需任何 API Key。侧栏专属绿色区块 + FREE 徽标，能力参数由 models.dev 自动补全。</p>
+        <h3>免登录免费线路</h3>
+        <p>Kilo + OpenCode 免密聚合，无需 API Key，置顶带 FREE 徽标。「更新免费模型」先问要过滤什么，查完再逐项确认删除，绝不静默删。</p>
         <span class="tag">dsh-free-models</span>
       </div>
       <div class="card reveal d1">
-        <div class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><rect x="3" y="14" width="3.4" height="6" rx="1"/><rect x="8.2" y="10" width="3.4" height="10" rx="1"/><rect x="13.4" y="6" width="3.4" height="14" rx="1"/><rect x="18.6" y="2" width="3.4" height="18" rx="1" opacity=".35"/></svg></div>
-        <h3>Codex 式推理档位</h3>
-        <p>递增信号条形梯直观表达推理强度，选中档品牌色高亮，方向键逐档移动，档位随模型声明自动出现。</p>
-        <span class="tag">off → max</span>
+        <div class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m7 9 4 4-4 4M13 17h4"/></svg></div>
+        <h3>媒体工具，三个来源</h3>
+        <p>OpenRouter、Pollinations（免登录）与 Agnes（免费）的图像生成，OpenRouter 与 Agnes 的视频生成与任务下载，付费生成默认拦截。</p>
+        <span class="tag">image · video</span>
       </div>
       <div class="card reveal d2">
-        <div class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 4v16M15 4v16M9 12h6"/></svg></div>
-        <h3>可拖拽三段式侧栏</h3>
-        <p>模型（全部/免费/收藏/最近）→ 我的供应商 → 底部工具行。宽度 180–440px 拖拽调节并持久化，双击复位。</p>
-        <span class="tag">resizable rail</span>
+        <div class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 9 9h-9V3z"/><path d="M12 3v9h9A9 9 0 0 0 12 3z" opacity=".4"/></svg></div>
+        <h3>跟随宿主主题</h3>
+        <p>颜色全部由 DSH 主题令牌派生，兼顾原生 DSH 明暗主题与 Claude 风格皮肤的 WCAG AA 对比度；滚动条、遮罩与弹层沿用宿主样式。</p>
+        <span class="tag">light · dark</span>
       </div>
       <div class="card reveal">
-        <div class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 10a5 5 0 0 0-9.6-1.5A4.5 4.5 0 0 0 6.5 17H18a3.5 3.5 0 0 0 0-7h-1.8"/></svg></div>
-        <h3>本地 OpenAI 兼容网关</h3>
-        <p>127.0.0.1:4180 提供 /v1/models 与 /v1/chat/completions，流式/JSON 双模式，可挂 DSH 凭据做 Bearer 校验。</p>
-        <span class="tag">loopback :4180</span>
+        <div class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg></div>
+        <h3>快捷方案</h3>
+        <p>把供应商、模型与推理档位存成一键切换的方案，前三个显示在输入区旁；Alt+Shift+M 切回上一个模型。</p>
+        <span class="tag">Alt+Shift+1/2/3</span>
       </div>
       <div class="card reveal d1">
-        <div class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 9 9h-9V3z"/><path d="M12 3v9h9A9 9 0 0 0 12 3z" opacity=".4"/></svg></div>
-        <h3>供应商配置与备份</h3>
-        <p>线路、密钥、容量与兼容参数直接编辑；选中供应商一键导出 JSON，批量导入支持跳过/合并/复制三种策略。</p>
-        <span class="tag">backup &amp; import</span>
+        <div class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 4v16M15 4v16M9 12h6"/></svg></div>
+        <h3>本地 OpenAI 兼容网关</h3>
+        <p>127.0.0.1:4180 提供 /v1/models 与 /v1/chat/completions，流式 / JSON 双模式，可挂 DSH 凭据做 Bearer 校验。</p>
+        <span class="tag">loopback :4180</span>
       </div>
       <div class="card reveal d2">
-        <div class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m7 9 4 4-4 4M13 17h4"/></svg></div>
-        <h3>OpenRouter 媒体工具</h3>
-        <p>图像与视频生成零配置接入，复用 OPENROUTER_API_KEY，产物落盘 ~/.dsh/media-output，免费模型自动同步。</p>
-        <span class="tag">image · video</span>
+        <div class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 10a5 5 0 0 0-9.6-1.5A4.5 4.5 0 0 0 6.5 17H18a3.5 3.5 0 0 0 0-7h-1.8"/></svg></div>
+        <h3>中继、备份与密钥巡检</h3>
+        <p>内置仅回环的 B.AI 中继并可声明固定目标中继；供应商配置一键导出、批量导入；「检查全部密钥」逐个实测并直达有问题的供应商。</p>
+        <span class="tag">relay · backup</span>
       </div>
     </div>
   </section>
@@ -245,10 +291,10 @@
   <!-- STATS -->
   <section>
     <div class="stats reveal">
-      <div class="stat"><b data-count="790">0</b><span>内置模型预置</span></div>
-      <div class="stat"><b data-count="25">0</b><span>免登录免费模型</span></div>
-      <div class="stat"><b data-count="170">0</b><span>自动化测试</span></div>
-      <div class="stat"><b data-count="12">0</b><span>个版本迭代</span></div>
+      <div class="stat"><b data-count="696">0</b><span>内置模型预置</span></div>
+      <div class="stat"><b data-count="223">0</b><span>自动化测试</span></div>
+      <div class="stat"><b data-count="5">0</b><span>面板页签</span></div>
+      <div class="stat"><b data-count="12">0</b><span>媒体生成工具</span></div>
     </div>
   </section>
 
@@ -257,12 +303,18 @@
     <div class="sec-head reveal">
       <span class="no">02 — SCREENSHOTS</span>
       <h2>界面一览</h2>
-      <p>真实产品截图，来自 0.21.1 的本地浏览器验收。</p>
+      <p>0.24.0 的实际界面，中英双语、明暗两种主题都来自同一个构建产物。</p>
     </div>
     <div class="wall">
-      <figure class="shot reveal"><img src="screenshots/palette-free-lane.png" alt="免登录免费模型线路：绿色免费区块，模型带 free 徽标" loading="lazy" /><figcaption>免登录免费线路 · FREE 徽标 · 行内更新按钮</figcaption></figure>
-      <figure class="shot reveal d1"><img src="screenshots/palette-config.png" alt="供应商与模型配置界面" loading="lazy" /><figcaption>供应商配置 · 模型列表 · 协议探测</figcaption></figure>
-      <figure class="shot wide reveal d2"><img src="screenshots/effort-meter.png" alt="Codex 式推理档位控件特写" loading="lazy" /><figcaption>Codex 式推理档位 · 递增条形梯 · 选中档高亮</figcaption></figure>
+      <figure class="shot reveal"><img src="screenshots/palette-route-menu.png" alt="线路菜单：同一个模型的四条可用线路" width="1740" height="1200" loading="lazy" /><figcaption>线路菜单 · 同一个模型换个供应商</figcaption></figure>
+      <figure class="shot reveal d1"><img src="screenshots/palette-free-lane.png" alt="免登录免费线路，列表头部右上角是更新免费模型按钮" width="1740" height="1200" loading="lazy" /><figcaption>免登录免费线路 · 右上角「更新免费模型」</figcaption></figure>
+      <figure class="shot reveal"><img src="screenshots/palette-config.png" alt="供应商配置：左栏供应商列表，右侧连接页签的表单" width="1740" height="1200" loading="lazy" /><figcaption>供应商配置 · 左栏选供应商，右侧表单即开即见</figcaption></figure>
+      <figure class="shot reveal d1"><img src="screenshots/palette-config-models.png" alt="供应商的模型页签：模型列表与容量" width="1740" height="1200" loading="lazy" /><figcaption>供应商的「模型」页签</figcaption></figure>
+      <figure class="shot reveal"><img src="screenshots/palette-media.png" alt="媒体工具：图像生成、视频生成与任务卡片" width="1740" height="1200" loading="lazy" /><figcaption>媒体工具 · 图像 / 视频 / 任务</figcaption></figure>
+      <figure class="shot reveal d1"><img src="screenshots/palette-quick.png" alt="快捷方案：保存当前搭配与三个方案卡片" width="1740" height="1200" loading="lazy" /><figcaption>快捷方案 · 保存当前搭配</figcaption></figure>
+      <figure class="shot reveal"><img src="screenshots/palette-config-dark.png" alt="深色主题下的供应商配置" width="1740" height="1200" loading="lazy" /><figcaption>深色主题 · 供应商配置</figcaption></figure>
+      <figure class="shot reveal d1"><img src="screenshots/en/palette-models.png" alt="英文界面下的模型页" width="1740" height="1200" loading="lazy" /><figcaption>English UI · Models</figcaption></figure>
+      <figure class="shot wide reveal d2"><img src="screenshots/effort-meter.png" alt="输入区的推理档位浮层：滑块式四档控件" width="1418" height="347" loading="lazy" /><figcaption>推理档位 · 输入区下方的滑块式控件</figcaption></figure>
     </div>
   </section>
 
@@ -271,15 +323,15 @@
     <div class="sec-head reveal">
       <span class="no">03 — QUICK START</span>
       <h2>三步上手</h2>
-      <p>tarball 安装、启用插件、呼出面板。</p>
+      <p>安装、启用插件、呼出面板。</p>
     </div>
     <div class="steps">
       <div class="step reveal">
-        <h3>下载并安装</h3>
-        <p>从 GitHub Release 下载 tarball，在 DSH profile 里指向本地文件。</p>
+        <h3>安装</h3>
+        <p>直接从 GitHub 安装，或在 DSH profile 里指向 Release 中的 tarball。</p>
         <pre>dsh plugin add <span class="c">github:Jensen-Yao/dsh-model-palette</span>
 <span class="c"># 或</span>
-pnpm add <span class="c">file:./dsh-model-palette-0.21.1.tgz</span></pre>
+pnpm add <span class="c">file:./dsh-model-palette-0.24.0.tgz</span></pre>
       </div>
       <div class="step reveal d1">
         <h3>确认已启用</h3>
@@ -292,7 +344,7 @@ pnpm add <span class="c">file:./dsh-model-palette-0.21.1.tgz</span></pre>
       </div>
       <div class="step reveal d2">
         <h3>呼出面板</h3>
-        <p>在 Web 界面任意位置按快捷键，或点击输入框的模型触发器。</p>
+        <p>在 Web 界面任意位置按快捷键，或点击输入区的模型触发器。</p>
         <pre><span class="c">Alt+M</span>          打开 / 关闭面板
 <span class="c">Alt+Shift+M</span>    切回上一个模型
 <span class="c">Alt+Shift+1..3</span> 快捷方案</pre>
@@ -304,7 +356,7 @@ pnpm add <span class="c">file:./dsh-model-palette-0.21.1.tgz</span></pre>
 <footer>
   <div class="foot">
     <span class="brand"><span class="mark">⌘</span>dsh-model-palette</span>
-    <span>MIT License · v0.21.1</span>
+    <span>MIT License · v0.24.0</span>
     <span class="sep"></span>
     <a href="https://github.com/Jensen-Yao/dsh-model-palette" target="_blank" rel="noopener">GitHub</a>
     <a href="https://github.com/Jensen-Yao/dsh-model-palette/releases" target="_blank" rel="noopener">Releases</a>
@@ -358,6 +410,31 @@ pnpm add <span class="c">file:./dsh-model-palette-0.21.1.tgz</span></pre>
     copy.textContent = '已复制 ✓'
     copy.classList.add('done')
     setTimeout(() => { copy.textContent = '复制'; copy.classList.remove('done') }, 1600)
+  })
+
+  // light / dark switch for the hero screenshot
+  const heroImg = document.getElementById('hero-img')
+  const switches = [...document.querySelectorAll('.shot-switch button')]
+  // Warm both files so the swap never shows an empty frame.
+  switches.forEach(button => { new Image().src = button.dataset.shot })
+  switches.forEach(button => {
+    button.addEventListener('click', () => {
+      if (button.classList.contains('is-active')) return
+      const swap = () => {
+        heroImg.src = button.dataset.shot
+        heroImg.alt = button.dataset.shot.includes('dark')
+          ? '深色主题下的 dsh-model-palette 模型页'
+          : 'dsh-model-palette 模型页：顶部五个页签，左侧供应商栏，中部是按厂商分组、跨线路合并的模型列表'
+      }
+      switches.forEach(other => {
+        other.classList.toggle('is-active', other === button)
+        other.setAttribute('aria-pressed', String(other === button))
+      })
+      if (reduced) { swap(); return }
+      heroImg.addEventListener('load', () => { heroImg.style.opacity = '1' }, { once: true })
+      heroImg.style.opacity = '0'
+      swap()
+    })
   })
 </script>
 </body>

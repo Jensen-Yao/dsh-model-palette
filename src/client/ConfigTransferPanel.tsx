@@ -102,25 +102,24 @@ export function ConfigTransferPanel({ api, namespace, pluginNamespace, disabled,
   }
 
   return (
-    <details className="dmp-transfer">
-      <summary>{t('transfer.title')}</summary>
-      <p>{t('transfer.hint')}</p>
-      {error !== null && <p role="alert">{error}</p>}
-      {message !== null && <p role="status">{message}</p>}
-      {removed.length > 0 && <p>{t('transfer.removed', { fields: removed.join(', ') })}</p>}
-      <fieldset disabled={locked}>
-        <legend>{t('transfer.export')}</legend>
+    <div className="dmp-transfer">
+      <p className="dmp-note">{t('transfer.hint')}</p>
+      {error !== null && <div className="dmp-banner is-error" role="alert">{error}</div>}
+      {message !== null && <div className="dmp-banner is-ok" role="status">{message}</div>}
+      {removed.length > 0 && <p className="dmp-note">{t('transfer.removed', { fields: removed.join(', ') })}</p>}
+      <fieldset className="dmp-transfer-group" disabled={locked}>
+        <legend className="dmp-section-title">{t('transfer.export')}</legend>
         <div className="dmp-transfer-actions">
-          <button type="button" onClick={() => setExportSelection(ids)}>{t('transfer.selectAll')}</button>
-          <button type="button" onClick={() => setExportSelection([])}>{t('transfer.selectNone')}</button>
-          <button type="button" disabled={selectedExports.length === 0} onClick={download}>{t('transfer.download', { count: selectedExports.length })}</button>
+          <button type="button" className="dmp-btn is-ghost" onClick={() => setExportSelection(ids)}>{t('transfer.selectAll')}</button>
+          <button type="button" className="dmp-btn is-ghost" onClick={() => setExportSelection([])}>{t('transfer.selectNone')}</button>
+          <button type="button" className="dmp-btn is-primary" disabled={selectedExports.length === 0} onClick={download}>{t('transfer.download', { count: selectedExports.length })}</button>
         </div>
         <div className="dmp-transfer-options">
-          {ids.map(id => <label key={id}><input type="checkbox" checked={selectedExports.includes(id)} onChange={() => setExportSelection(toggle(selectedExports, id))} />{id}</label>)}
-          {ids.length === 0 && <span>{t('transfer.noProviders')}</span>}
+          {ids.map(id => <label key={id}><input type="checkbox" checked={selectedExports.includes(id)} onChange={() => setExportSelection(toggle(selectedExports, id))} /><span>{id}</span></label>)}
+          {ids.length === 0 && <span className="dmp-note">{t('transfer.noProviders')}</span>}
         </div>
       </fieldset>
-      <label className="dmp-transfer-file">
+      <label className="dmp-field">
         <span>{t('transfer.file')}</span>
         <input type="file" accept=".json,application/json" disabled={locked} onChange={event => {
           const file = event.currentTarget.files?.[0]
@@ -129,9 +128,10 @@ export function ConfigTransferPanel({ api, namespace, pluginNamespace, disabled,
         }} />
       </label>
       {plan !== null && incoming !== null && (
-        <fieldset disabled={locked}>
-          <legend>{t('transfer.preview')}</legend>
-          <label>{t('transfer.conflict')}
+        <fieldset className="dmp-transfer-group" disabled={locked}>
+          <legend className="dmp-section-title">{t('transfer.preview')}</legend>
+          <label className="dmp-field">
+            <span>{t('transfer.conflict')}</span>
             <select value={strategy} onChange={event => setStrategy(event.currentTarget.value as ImportStrategy)}>
               <option value="skip">{t('transfer.skip')}</option>
               <option value="merge">{t('transfer.merge')}</option>
@@ -139,8 +139,8 @@ export function ConfigTransferPanel({ api, namespace, pluginNamespace, disabled,
             </select>
           </label>
           <div className="dmp-transfer-actions">
-            <button type="button" onClick={() => setSelection(Object.keys(incoming.providers))}>{t('transfer.selectAll')}</button>
-            <button type="button" onClick={() => setSelection([])}>{t('transfer.selectNone')}</button>
+            <button type="button" className="dmp-btn is-ghost" onClick={() => setSelection(Object.keys(incoming.providers))}>{t('transfer.selectAll')}</button>
+            <button type="button" className="dmp-btn is-ghost" onClick={() => setSelection([])}>{t('transfer.selectNone')}</button>
           </div>
           <div className="dmp-transfer-options">
             {Object.keys(incoming.providers).map(id => {
@@ -150,13 +150,13 @@ export function ConfigTransferPanel({ api, namespace, pluginNamespace, disabled,
               </label>
             })}
           </div>
-          <p>{t('transfer.previewHint')}</p>
+          <p className="dmp-note">{t('transfer.previewHint')}</p>
           <div className="dmp-transfer-actions">
-            <button type="button" disabled={plan.providerOps.length === 0} onClick={() => void apply()}>{t('transfer.apply', { count: plan.rows.filter(row => row.action !== 'skip').length })}</button>
-            <button type="button" onClick={() => { setIncoming(null); setRemoved([]) }}>{t('transfer.cancel')}</button>
+            <button type="button" className="dmp-btn is-primary" disabled={plan.providerOps.length === 0} onClick={() => void apply()}>{t('transfer.apply', { count: plan.rows.filter(row => row.action !== 'skip').length })}</button>
+            <button type="button" className="dmp-btn" onClick={() => { setIncoming(null); setRemoved([]) }}>{t('transfer.cancel')}</button>
           </div>
         </fieldset>
       )}
-    </details>
+    </div>
   )
 }

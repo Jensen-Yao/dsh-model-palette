@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import type {
   CredentialInfo, SettingsNamespaceView,
@@ -18,17 +18,18 @@ import {
   type ModelProtocolProbeResult,
   type OpenRouterFreeModelCatalog,
   type ProtocolProbeResult,
+  type WireProtocol,
 } from './config-api.ts'
 import { ProviderIcon, providerBrandColor } from './ProviderIcon.tsx'
 import {
   CATALOG_TEMPLATES,
   CUSTOM_TEMPLATES,
   SUBSCRIPTION_TEMPLATES,
+  catalogTemplateOf,
   filterTemplates,
+  materializeCatalogRoute,
   providerMeta,
-  providerProtocolEndpoint,
   providerProtocolLabel,
-  providerRouteGroups as groupProviderRoutes,
   type ProviderTemplate,
 } from './provider-catalog.ts'
 import {
@@ -48,16 +49,22 @@ import {
   inputMode,
   importSelectedOpenRouterFreeModels,
   isRecord,
+  isOpenRouterRoute,
   materializeProviderModels,
   mergeDiscoveredModels,
   mergeDiscoveredModelsWithPresets,
   modelRecords,
+  nextProtocolRouteId,
   nextProviderCopyId,
   prefillFreeReasoningEfforts,
+  presetContext,
+  providerCopyName,
   providerProfiles,
   repairProviderCompatibility,
   reasoningEffortsValue,
+  sanitizeProviderCompatForProtocol,
   setCompatField,
+  setEditableString,
   setInputMode,
   setOptionalPositiveInteger,
   setOptionalString,
@@ -78,13 +85,16 @@ import {
 import type { PaletteApi } from './remote-compat.ts'
 import { settingsEntry } from '../settings-namespace.ts'
 import { ConfigTransferPanel } from './ConfigTransferPanel.tsx'
+import { Icon } from './icons.tsx'
+import { Modal } from './Modal.tsx'
+import { Popover } from './popover.tsx'
+import { modelAlias, modelKind, modelTitle } from './model-identity.ts'
 
 interface ConfigPanelProps {
   api: PaletteApi
   isLoopback: boolean
-  /** 'config' edits configured routes; 'catalog' is the dedicated add-provider view. */
-  mode?: 'config' | 'catalog'
-  onSwitchMode?: (mode: 'config' | 'catalog') => void
+  /** Provider opened first when the panel mounts (opened from the model list's rail). */
+  initialProviderId?: string
   /** Parent navigation invokes the current guard before unmounting the editor. */
   onLeaveGuardChange?: (guard: (() => boolean) | null) => void
   t: (key: string, params?: Record<string, unknown>) => string
@@ -94,7 +104,25 @@ const SETTINGS_NAMESPACE = 'llm-pi-ai'
 const RETRY_SETTINGS_NAMESPACE = 'dsh-model-palette'
 const MAX_REQUEST_RETRIES = 1_000
 const PROTOCOL_SCAN_BATCH_SIZE = 100
-const PROTOCOLS = ['openai-completions', 'openai-responses', 'anthropic-messages'] as const
+const PROTOCOLS: readonly WireProtocol[] = ['openai-responses', 'openai-completions', 'anthropic-messages']
+const PROTOCOL_CARDS: ReadonlyArray<{
+  id: WireProtocol
+  icon: string
+  title: string
+  short: string
+  endpoint: string
+}> = [
+  { id: 'openai-responses', icon: 'responses', title: 'OpenAI Responses', short: 'Resp', endpoint: '/responses' },
+  { id: 'openai-completions', icon: 'completions', title: 'Chat Completions', short: 'ChatC', endpoint: '/chat/completions' },
+  { id: 'anthropic-messages', icon: 'anthropiccompat', title: 'Anthropic Messages', short: 'Ath', endpoint: '/v1/messages' },
+]
+
+function protocolShortBadge(protocol: string): string {
+  if (protocol === 'openai-responses') return 'Resp'
+  if (protocol === 'openai-completions') return 'ChatC'
+  if (protocol === 'anthropic-messages') return 'Ath'
+  return ''
+}
 const THINKING_FORMATS = [
   'openai', 'deepseek', 'openrouter', 'together', 'zai', 'qwen',
   'chat-template', 'qwen-chat-template', 'string-thinking', 'ant-ling',
@@ -156,9 +184,9 @@ function booleanChoice(value: unknown): string {
   return value === true ? 'true' : value === false ? 'false' : ''
 }
 
-/** Tinted icon tile background derived from the brand accent. */
-function tileStyle(icon: string): CSSProperties | undefined {
-  const color = providerBrandColor(icon)
+/** Tinted icon tile background derived from the brand accent or custom monogram hue. */
+function tileStyle(icon: string, label?: string): CSSProperties | undefined {
+  const color = providerBrandColor(icon, label)
   if (color === undefined) return undefined
   return { background: `color-mix(in srgb, ${color} 13%, transparent)` }
 }
@@ -172,12 +200,23 @@ function resolvePresetInput(text: string, presets: readonly ModelPreset[]): Mode
   const needle = text.trim()
   if (needle === '') return undefined
   const lower = needle.toLocaleLowerCase()
-  const byId = presets.find(preset => preset.id === needle)
+  const byId = presets.find(preset => preset.id.toLocaleLowerCase() === lower)
   if (byId !== undefined) return byId
   const byName = presets.find(preset => preset.name.toLocaleLowerCase() === lower)
   if (byName !== undefined) return byName
   const contains = presets.filter(preset => preset.name.toLocaleLowerCase().includes(lower) || preset.id.toLocaleLowerCase().includes(lower))
   return contains.length === 1 ? contains[0] : undefined
+}
+
+/** Top preset suggestions while the user types in the model-editor preset search box. */
+function findPresetCandidates(text: string, presets: readonly ModelPreset[], limit = 6): ModelPreset[] {
+  const needle = text.trim().toLocaleLowerCase()
+  if (needle === '') return []
+  return presets
+    .filter(preset => preset.name.toLocaleLowerCase().includes(needle)
+      || preset.id.toLocaleLowerCase().includes(needle)
+      || preset.aliases.some(alias => alias.toLocaleLowerCase().includes(needle)))
+    .slice(0, limit)
 }
 
 function draftSignature(providerId: string, draft: Record<string, unknown>): string {
@@ -199,6 +238,7 @@ function protocolClassificationLabel(classification: ModelProtocolProbeResult['c
   switch (classification) {
     case 'responses-preferred': return 'config.protocolScanResponses'
     case 'completions-only': return 'config.protocolScanCompletionsOnly'
+    case 'anthropic-only': return 'config.protocolScanAnthropicOnly'
     case 'both': return 'config.protocolScanBoth'
     case 'unsupported': return 'config.protocolScanUnsupported'
   }
@@ -318,16 +358,10 @@ function mergeModelCandidates(...groups: readonly (readonly Record<string, unkno
 }
 
 function isOpenRouterProfile(providerId: string, profile: Record<string, unknown>): boolean {
-  if (providerId.toLocaleLowerCase().includes('openrouter')) return true
-  try {
-    const hostname = new URL(stringField(profile, 'baseURL')).hostname.toLocaleLowerCase()
-    return hostname === 'openrouter.ai' || hostname.endsWith('.openrouter.ai')
-  } catch {
-    return false
-  }
+  return isOpenRouterRoute(providerId, profile)
 }
 
-export function ConfigPanel({ api, isLoopback, mode = 'config', onSwitchMode, onLeaveGuardChange, t }: ConfigPanelProps) {
+export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardChange, t }: ConfigPanelProps) {
   const [namespace, setNamespace] = useState<SettingsNamespaceView | null>(null)
   const [retryNamespace, setRetryNamespace] = useState<SettingsNamespaceView | null>(null)
   const [providerId, setProviderId] = useState('')
@@ -346,6 +380,8 @@ export function ConfigPanel({ api, isLoopback, mode = 'config', onSwitchMode, on
   const [manualPresets, setManualPresets] = useState<Record<number, string>>({})
   const [protocolResults, setProtocolResults] = useState<ProtocolProbeResult[] | null>(null)
   const [modelProtocolResults, setModelProtocolResults] = useState<ModelProtocolProbeResult[] | null>(null)
+  const [protocolScanProgress, setProtocolScanProgress] = useState<{ done: number; total: number } | null>(null)
+  const [narrowPane, setNarrowPane] = useState<'list' | 'detail'>('detail')
   const [protocolTestModelId, setProtocolTestModelId] = useState('')
   const [apiKeyValidation, setApiKeyValidation] = useState<ApiKeyValidationResult | null>(null)
   const [batchApiKeyValidation, setBatchApiKeyValidation] = useState<BatchApiKeyValidationResult[] | null>(null)
@@ -375,18 +411,20 @@ export function ConfigPanel({ api, isLoopback, mode = 'config', onSwitchMode, on
     ? explicitModels
     : mergeCatalogOverrides(liveCatalogModels[providerId] ?? [], draft), [draft, explicitModels, liveCatalogModels, providerId])
   const catalogBacked = !creating && explicitModels.length === 0
+  const isCatalogDraft = catalogTemplateOf(providerId.trim())?.catalog === true && explicitModels.length === 0
   const compatibilityRepair = useMemo(() => repairProviderCompatibility(draft), [draft])
+  const deferredModelQuery = useDeferredValue(modelQuery)
   const visibleModels = useMemo(() => {
-    const query = modelQuery.trim().toLocaleLowerCase()
+    const query = deferredModelQuery.trim().toLocaleLowerCase()
     return models.map((model, index) => ({ model, index })).filter(({ model }) => query === '' || [model.id, model.name]
       .some(value => typeof value === 'string' && value.toLocaleLowerCase().includes(query)))
-  }, [modelQuery, models])
+  }, [deferredModelQuery, models])
   const { rendered: renderedModels, hidden: hiddenModels } = useMemo(
     () => applyModelRenderLimit(visibleModels, showAllModels),
     [showAllModels, visibleModels],
   )
   const protocol = stringField(draft, 'api')
-  const openAIProtocolProbeSupported = protocol === 'openai-completions' || protocol === 'openai-responses'
+  const hasBaseURL = stringField(draft, 'baseURL').trim() !== ''
   const protocolTestModel = models.find(model => model.id === protocolTestModelId)
     ?? models.find(model => typeof model.id === 'string' && model.id.trim() !== '')
   const protocolTestModelValue = typeof protocolTestModel?.id === 'string' ? protocolTestModel.id : ''
@@ -414,7 +452,7 @@ export function ConfigPanel({ api, isLoopback, mode = 'config', onSwitchMode, on
       modelCount: count,
       protocol: stringField(profile, 'api'),
       baseURL: stringField(profile, 'baseURL'),
-      freeSync: cloneFreeSyncDraft(freeSyncProviders(retryNamespace?.value)[id] ?? undefined) && freeSyncProviders(retryNamespace?.value)[id]?.enabled === true,
+      freeSync: freeSyncProviders(retryNamespace?.value)[id]?.enabled === true,
       active: id === providerId,
       keyDot: ref === '' ? 'none' : credentialStatus[ref] ?? 'unknown',
     }
@@ -429,7 +467,6 @@ export function ConfigPanel({ api, isLoopback, mode = 'config', onSwitchMode, on
       return matchesFilter && (needle === '' || searchText.includes(needle))
     })
   }, [configuredProviderCards, providerFilter, providerQuery])
-  const groupedProviderCards = useMemo(() => groupProviderRoutes(filteredProviderCards), [filteredProviderCards])
   const configuredModelIds = useMemo(() => new Set([
     ...models.flatMap(model => typeof model.id === 'string' ? [model.id] : []),
     ...(isRecord(draft.modelOverrides) ? Object.keys(draft.modelOverrides) : []),
@@ -448,6 +485,7 @@ export function ConfigPanel({ api, isLoopback, mode = 'config', onSwitchMode, on
   const modelProtocolSummary = useMemo(() => ({
     responses: modelProtocolResults?.filter(result => result.classification === 'responses-preferred' || result.classification === 'both').length ?? 0,
     completionsOnly: modelProtocolResults?.filter(result => result.classification === 'completions-only').length ?? 0,
+    anthropicOnly: modelProtocolResults?.filter(result => result.classification === 'anthropic-only').length ?? 0,
     unsupported: modelProtocolResults?.filter(result => result.classification === 'unsupported').length ?? 0,
   }), [modelProtocolResults])
   const protocolSplitPreview = useMemo(() => {
@@ -472,7 +510,9 @@ export function ConfigPanel({ api, isLoopback, mode = 'config', onSwitchMode, on
     }
     const response = await api.credentials.describe({ refs: [ref] })
     if (!response.result.ok) throw new Error(response.result.error.message)
-    setCredential(response.result.value.credentials[ref] ?? null)
+    const info = response.result.value.credentials[ref] ?? null
+    setCredential(info)
+    setCredentialStatus(current => ({ ...current, [ref]: info?.configured === true ? 'configured' : 'missing' }))
   }, [api.credentials])
 
   const enrichCatalogModels = useCallback(async (
@@ -530,6 +570,7 @@ export function ConfigPanel({ api, isLoopback, mode = 'config', onSwitchMode, on
     setShowAllModels(false)
     setError(null)
     setFeedback(null)
+    setNarrowPane('detail')
     void describeCredential(ref).catch(cause => setError(messageOf(cause)))
   }, [describeCredential, namespace, retryNamespace])
 
@@ -636,16 +677,58 @@ export function ConfigPanel({ api, isLoopback, mode = 'config', onSwitchMode, on
     }
     if (!confirmDiscard()) return
     let targetId = template.id
-    if (PROVIDER_ID_PATTERN.test(targetId) && profiles[targetId] !== undefined) targetId = nextProviderCopyId(targetId, providerIds)
-    // Catalog-backed templates reuse the DSH built-in provider directory: only the
-    // display name and credential reference are needed; endpoint, protocol, and the
-    // model list resolve from the installed catalog until the user overrides them.
-    const draftFromTemplate: Record<string, unknown> = template.catalog === true
-      ? { models: [] }
-      : { api: template.api ?? 'openai-responses', models: [] }
-    if (template.baseURL !== undefined) draftFromTemplate.baseURL = template.baseURL
-    if (template.displayName !== undefined) draftFromTemplate.displayName = template.displayName
-    if (template.credentialRef !== undefined) draftFromTemplate.apiKeyEnv = template.credentialRef
+    const allKnownIds = [...new Set([...providerIds, ...Object.keys(liveCatalogModels)])]
+    // The vendor is already configured, so this is a second key on it — never an
+    // edit of the first route.
+    const taken = PROVIDER_ID_PATTERN.test(targetId)
+      && (profiles[targetId] !== undefined || liveCatalogModels[targetId] !== undefined)
+    let draftFromTemplate: Record<string, unknown>
+    let secondKey = false
+    if (taken && template.catalog === true) {
+      // A catalog route is materialized (endpoint, protocol, live model list) so
+      // the numbered copy stands on its own; a catalog that mixes protocols cannot
+      // be, so its existing settings open instead when configured.
+      const materialized = materializeCatalogRoute(template, liveCatalogModels[targetId] ?? [])
+      if (materialized === undefined) {
+        if (profiles[targetId] !== undefined) {
+          const existing = profiles[targetId] ?? {}
+          openProvider(targetId)
+          setFeedback(t('config.templateExists', { name: stringField(existing, 'displayName') || template.displayName }))
+          return
+        }
+        // Present only in the built-in catalog, not yet in user settings: create user override directly.
+        draftFromTemplate = { models: [], displayName: template.displayName }
+      } else {
+        targetId = nextProviderCopyId(targetId, allKnownIds)
+        secondKey = true
+        draftFromTemplate = { ...materialized, displayName: providerCopyName(template.displayName, template.id, targetId, t('config.copyName')) }
+      }
+    } else {
+      if (taken) {
+        targetId = nextProviderCopyId(targetId, allKnownIds)
+        secondKey = true
+      }
+      // Catalog-backed templates reuse the DSH built-in provider directory: only the
+      // display name and credential reference are needed; endpoint, protocol, and the
+      // model list resolve from the installed catalog until the user overrides them.
+      draftFromTemplate = template.catalog === true
+        ? { models: [] }
+        : { api: template.api ?? 'openai-responses', models: [] }
+      if (template.baseURL !== undefined) draftFromTemplate.baseURL = template.baseURL
+      if (template.displayName !== undefined) {
+        draftFromTemplate.displayName = secondKey
+          ? providerCopyName(template.displayName, template.id, targetId, t('config.copyName'))
+          : template.displayName
+      }
+    }
+    if (secondKey) {
+      draftFromTemplate.apiKeyEnv = deriveCredentialRef(targetId)
+    } else if (template.credentialRef !== undefined) {
+      draftFromTemplate.apiKeyEnv = template.credentialRef
+    }
+    if (modelRecords(draftFromTemplate).length > 0) {
+      draftFromTemplate = { ...draftFromTemplate, ...applyMissingPresets(modelRecords(draftFromTemplate), registry.presets, presetContext(targetId, draftFromTemplate)) }
+    }
     const emptyRetry = { enabled: false, maxRetries: 0, models: {} }
     setPreviousProviderId(creating ? previousProviderId : providerId)
     setCreating(true)
@@ -667,10 +750,12 @@ export function ConfigPanel({ api, isLoopback, mode = 'config', onSwitchMode, on
     setOpenRouterFreeSelection([])
     setOpenRouterFreeQuery('')
     setModelImport(null)
-    onSwitchMode?.('config')
+    setCatalogOpen(false)
     setTemplateQuery('')
     setError(null)
-    setFeedback(t(template.catalog === true ? 'config.templateReadyCatalog' : 'config.templateReady', { name: template.displayName }))
+    setFeedback(secondKey
+      ? t('config.templateSecondKey', { name: template.displayName, id: targetId, displayName: stringField(draftFromTemplate, 'displayName') })
+      : t(template.catalog === true ? 'config.templateReadyCatalog' : 'config.templateReady', { name: template.displayName }))
     if (draftFromTemplate.apiKeyEnv !== undefined) {
       void describeCredential(String(draftFromTemplate.apiKeyEnv)).catch(cause => setError(messageOf(cause)))
     }
@@ -694,7 +779,8 @@ export function ConfigPanel({ api, isLoopback, mode = 'config', onSwitchMode, on
       setRetryNamespace(nextRetryNamespace)
       setLiveCatalogModels(liveCatalogCandidates(catalogResponse.result.value))
       const ids = Object.keys(providerProfiles(view.user ?? view.value)).sort((left, right) => left.localeCompare(right))
-      const selected = ids.includes(providerId) ? providerId : ids[0]
+      const wanted = initialProviderId ?? ''
+      const selected = ids.includes(providerId) ? providerId : ids.includes(wanted) ? wanted : ids[0]
       if (selected !== undefined) openProvider(selected, view, nextRetryNamespace)
       else {
         const empty = { api: 'openai-responses', models: [] }
@@ -717,7 +803,7 @@ export function ConfigPanel({ api, isLoopback, mode = 'config', onSwitchMode, on
     } finally {
       setBusy(null)
     }
-  }, [api.llm, api.settings, confirmDiscard, openProvider, providerId, t])
+  }, [api.llm, api.settings, confirmDiscard, initialProviderId, openProvider, providerId, t])
 
   const refreshPresets = useCallback(async () => {
     setPresetState('loading')
@@ -780,6 +866,7 @@ export function ConfigPanel({ api, isLoopback, mode = 'config', onSwitchMode, on
     setOpenRouterFreeQuery('')
     setError(null)
     setFeedback(null)
+    setNarrowPane('detail')
   }
 
   const cancelCreate = () => {
@@ -790,10 +877,14 @@ export function ConfigPanel({ api, isLoopback, mode = 'config', onSwitchMode, on
 
   const duplicateProvider = () => {
     const id = nextProviderCopyId(providerId, providerIds)
-    const profile = structuredClone(draft)
+    // A catalog-backed route is materialized first: the numbered copy is a new
+    // route the catalog does not know, so it needs its own endpoint and models.
+    const materialized = explicitModels.length === 0 ? materializeCatalogRoute(catalogTemplateOf(providerId), models) : undefined
+    let profile = structuredClone(materialized ?? draft)
+    if (materialized !== undefined) profile = { ...profile, ...applyMissingPresets(modelRecords(profile), registry.presets, presetContext(id, profile)) }
     profile.apiKeyEnv = deriveCredentialRef(id)
-    const displayName = stringField(profile, 'displayName') || providerId
-    profile.displayName = t('config.copyName', { name: displayName })
+    const displayName = stringField(draft, 'displayName') || providerMeta(providerId, draft).brandName || providerId
+    profile.displayName = providerCopyName(displayName, providerId, id, t('config.copyName'))
     setPreviousProviderId(providerId)
     setCreating(true)
     setProviderId(id)
@@ -816,7 +907,8 @@ export function ConfigPanel({ api, isLoopback, mode = 'config', onSwitchMode, on
   }
 
   const updateProfileString = (key: string, value: string) => {
-    setDraft(current => setOptionalString(current, key, value))
+    const updater = key === 'displayName' ? setEditableString : setOptionalString
+    setDraft(current => updater(current, key, value))
     setProtocolResults(null)
     setModelProtocolResults(null)
     setApiKeyValidation(null)
@@ -870,9 +962,11 @@ export function ConfigPanel({ api, isLoopback, mode = 'config', onSwitchMode, on
   }
 
   const addModel = () => {
+    const nextIndex = models.length
     setModels([...models, { id: '' }])
     setModelQuery('')
-    setManualPresets(current => ({ ...current, [models.length]: '' }))
+    setManualPresets(current => ({ ...current, [nextIndex]: '' }))
+    setEditingModelIndex(nextIndex)
   }
 
   const duplicateModel = (index: number) => {
@@ -897,7 +991,7 @@ export function ConfigPanel({ api, isLoopback, mode = 'config', onSwitchMode, on
   }
 
   const autoApplyPresets = () => {
-    const result = applyMissingPresets(models, registry.presets)
+    const result = applyMissingPresets(models, registry.presets, presetContext(providerId || 'provider', draft))
     setModels(result.models.map(model => model.reasoningEfforts === undefined
       ? model
       : applyReasoningDispatchDefaults(providerId || 'provider', draft, model)))
@@ -907,7 +1001,7 @@ export function ConfigPanel({ api, isLoopback, mode = 'config', onSwitchMode, on
   const applyPreset = (index: number, presetId: string) => {
     const preset = registry.presets.find(candidate => candidate.id === presetId)
     if (preset === undefined) return
-    const updated = applyModelPreset(models[index] ?? {}, preset, true)
+    const updated = applyModelPreset(models[index] ?? {}, preset, true, presetContext(providerId || 'provider', draft))
     updateModel(index, updated.reasoningEfforts === undefined
       ? updated
       : applyReasoningDispatchDefaults(providerId || 'provider', draft, updated))
@@ -915,7 +1009,7 @@ export function ConfigPanel({ api, isLoopback, mode = 'config', onSwitchMode, on
   }
 
   const applyCandidateMetadata = (nextModels: Record<string, unknown>[]) => {
-    const presetResult = applyMissingPresets(nextModels, registry.presets)
+    const presetResult = applyMissingPresets(nextModels, registry.presets, presetContext(providerId || 'provider', draft))
     const prepared = presetResult.models.map(model => model.reasoningEfforts === undefined
       ? model
       : applyReasoningDispatchDefaults(providerId || 'provider', draft, model))
@@ -944,7 +1038,7 @@ export function ConfigPanel({ api, isLoopback, mode = 'config', onSwitchMode, on
         ...(key === '' ? {} : { apiKey: key }),
       })
       if (!response.result.ok) throw new Error(response.result.error.message)
-      const result = mergeDiscoveredModelsWithPresets(models, response.result.value.models, registry.presets)
+      const result = mergeDiscoveredModelsWithPresets(models, response.result.value.models, registry.presets, presetContext(providerId || 'provider', draft))
       const prepared = result.models.map(model => model.reasoningEfforts === undefined
         ? model
         : applyReasoningDispatchDefaults(providerId || 'provider', draft, model))
@@ -1031,7 +1125,7 @@ export function ConfigPanel({ api, isLoopback, mode = 'config', onSwitchMode, on
       if (Array.isArray(model.input)) candidate.input = model.input.filter((item): item is 'text' | 'image' => item === 'text' || item === 'image')
       return candidate
     })
-    const result = mergeDiscoveredModelsWithPresets(models, candidates, registry.presets)
+    const result = mergeDiscoveredModelsWithPresets(models, candidates, registry.presets, presetContext(providerId || 'provider', draft))
     const prepared = result.models.map(model => model.reasoningEfforts === undefined
       ? model
       : applyReasoningDispatchDefaults(providerId || 'provider', draft, model))
@@ -1082,7 +1176,7 @@ export function ConfigPanel({ api, isLoopback, mode = 'config', onSwitchMode, on
   }
 
   const enableReasoningForProvider = () => {
-    const result = applyUniversalReasoningToProvider(providerId || 'provider', draft)
+    const result = applyUniversalReasoningToProvider(providerId || 'provider', draft, registry.presets)
     setDraft(result.profile)
     setProtocolResults(null)
     setModelProtocolResults(null)
@@ -1091,13 +1185,66 @@ export function ConfigPanel({ api, isLoopback, mode = 'config', onSwitchMode, on
   }
 
   const enableReasoningForModel = (index: number) => {
-    updateModel(index, applyUniversalReasoningDefaults(providerId || 'provider', draft, models[index] ?? {}))
+    updateModel(index, applyUniversalReasoningDefaults(providerId || 'provider', draft, models[index] ?? {}, registry.presets))
     setFeedback(t('config.reasoningModelApplied'))
+  }
+
+  const switchProtocol = (nextApi: string) => {
+    if (readOnly || nextApi === protocol) return
+    const updated = setOptionalString(draft, 'api', nextApi)
+    const sanitized = nextApi === '' ? { profile: updated, stripped: 0 } : sanitizeProviderCompatForProtocol(updated, nextApi)
+    setDraft(sanitized.profile)
+    setProtocolResults(null)
+    setModelProtocolResults(null)
+    setApiKeyValidation(null)
+    setError(null)
+    if (sanitized.stripped > 0) {
+      setFeedback(t('config.protocolSwitchedCleaned', { protocol: providerProtocolLabel(nextApi) || nextApi, count: sanitized.stripped }))
+    } else if (nextApi !== '') {
+      setFeedback(t('config.protocolApplied', { protocol: nextApi }))
+    }
+  }
+
+  const cloneAsProtocol = (targetProtocol: WireProtocol) => {
+    if (busy !== null || !confirmDiscard()) return
+    const sourceId = providerId.trim() || 'provider'
+    const branchId = nextProtocolRouteId(sourceId, targetProtocol, providerIds)
+    const materialized = explicitModels.length === 0 ? materializeCatalogRoute(catalogTemplateOf(sourceId), models) : undefined
+    const base = structuredClone(materialized ?? draft)
+    base.api = targetProtocol
+    base.apiKeyEnv = credentialRef
+    const sanitized = sanitizeProviderCompatForProtocol(base, targetProtocol).profile
+    const rawName = stringField(draft, 'displayName') || providerMeta(sourceId, draft).brandName || sourceId
+    const cleanName = rawName.replace(/\s+(?:Responses|Completions|Chat|Anthropic|Messages)$/iu, '').trim() || rawName
+    sanitized.displayName = `${cleanName} ${providerProtocolLabel(targetProtocol)}`
+    setPreviousProviderId(creating ? previousProviderId : providerId)
+    setCreating(true)
+    setProviderId(branchId)
+    setDraft(sanitized)
+    setRetryDraft(structuredClone(retryDraft))
+    setRetryBaselineSignature(requestRetrySignature({ enabled: false, maxRetries: 0, models: {} }))
+    setModelQuery('')
+    setKeyDraft('')
+    setKeyVisible(false)
+    setManualPresets({})
+    setProtocolResults(null)
+    setModelProtocolResults(null)
+    setApiKeyValidation(null)
+    setOpenRouterFreeCatalog(null)
+    setError(null)
+    setNarrowPane('detail')
+    setFeedback(t('config.protocolBranchCreated', { protocol: providerProtocolLabel(targetProtocol), id: branchId }))
+    void describeCredential(credentialRef).catch(() => {})
   }
 
   const probeProtocols = async () => {
     if (busy !== null) return
+    const baseURL = stringField(draft, 'baseURL').trim()
     const model = protocolTestModel?.id
+    if (baseURL === '') {
+      setError(t('config.baseUrlRequired'))
+      return
+    }
     if (typeof model !== 'string' || model.trim() === '') {
       setError(t('config.protocolProbeModelRequired'))
       return
@@ -1108,15 +1255,17 @@ export function ConfigPanel({ api, isLoopback, mode = 'config', onSwitchMode, on
     setFeedback(null)
     try {
       const results = await probeProviderProtocols({
-        baseURL: stringField(draft, 'baseURL').trim(),
+        baseURL,
         credentialRef,
         model: model.trim(),
+        protocols: PROTOCOLS,
         ...(keyDraft.trim() === '' ? {} : { apiKey: keyDraft.trim() }),
       })
       setProtocolResults(results)
       const available = results.filter(result => result.available)
       setFeedback(t(available.length === 0 ? protocolProbeFailureFeedback(results) : available.length === 1 ? 'config.protocolProbeOne' : 'config.protocolProbeBoth', {
         protocol: available[0]?.protocol ?? '',
+        protocols: available.map(item => providerProtocolLabel(item.protocol)).join(' / '),
       }))
     } catch (cause) {
       setError(messageOf(cause))
@@ -1141,39 +1290,65 @@ export function ConfigPanel({ api, isLoopback, mode = 'config', onSwitchMode, on
       setError(t('config.protocolProbeModelRequired'))
       return
     }
-    if (!window.confirm(t('config.protocolScanConfirm', { count: modelIds.length, requests: modelIds.length * 2 }))) return
+    if (!window.confirm(t('config.protocolScanConfirm', { count: modelIds.length, requests: modelIds.length * PROTOCOLS.length }))) return
     setBusy('protocol-scan')
+    setProtocolScanProgress({ done: 0, total: modelIds.length })
     setError(null)
     setFeedback(null)
     try {
       const results: ModelProtocolProbeResult[] = []
-      for (let offset = 0; offset < modelIds.length; offset += PROTOCOL_SCAN_BATCH_SIZE) {
+      const chunkSize = Math.min(PROTOCOL_SCAN_BATCH_SIZE, 12)
+      for (let offset = 0; offset < modelIds.length; offset += chunkSize) {
+        const batch = modelIds.slice(offset, offset + chunkSize)
         results.push(...await probeProviderModelProtocols({
           baseURL,
           credentialRef,
-          models: modelIds.slice(offset, offset + PROTOCOL_SCAN_BATCH_SIZE),
+          models: batch,
+          protocols: PROTOCOLS,
           ...(keyDraft.trim() === '' ? {} : { apiKey: keyDraft.trim() }),
         }))
+        setProtocolScanProgress({ done: Math.min(modelIds.length, offset + batch.length), total: modelIds.length })
       }
       setModelProtocolResults(results)
       const completionsOnly = results.filter(result => result.classification === 'completions-only').length
+      const anthropicOnly = results.filter(result => result.classification === 'anthropic-only').length
       const unsupported = results.filter(result => result.classification === 'unsupported').length
-      const authenticationFailure = results.some(result => result.responses.failure === 'authentication' || result.completions.failure === 'authentication')
-      setFeedback(t(authenticationFailure ? 'config.protocolScanAuthentication' : 'config.protocolScanDone', { count: results.length, completionsOnly, unsupported }))
+      const authenticationFailure = results.some(result =>
+        result.responses.failure === 'authentication'
+        || result.completions.failure === 'authentication'
+        || result.anthropic?.failure === 'authentication',
+      )
+      setFeedback(t(authenticationFailure ? 'config.protocolScanAuthentication' : 'config.protocolScanDone', {
+        count: results.length,
+        completionsOnly,
+        anthropicOnly,
+        unsupported,
+      }))
     } catch (cause) {
       setError(messageOf(cause))
     } finally {
       setBusy(null)
+      setProtocolScanProgress(null)
     }
   }
 
   const applyWholeRouteCompletions = () => {
     const profile: Record<string, unknown> = { ...materializeProviderModels(draft, models), api: 'openai-completions' }
-    profile.models = models.map(model => applyReasoningDispatchDefaults(providerId || 'provider', profile, model))
-    setDraft(repairProviderCompatibility(profile).profile)
+    const sanitized = sanitizeProviderCompatForProtocol(profile, 'openai-completions').profile
+    sanitized.models = models.map(model => applyReasoningDispatchDefaults(providerId || 'provider', sanitized, model))
+    setDraft(repairProviderCompatibility(sanitized).profile)
     setProtocolResults(null)
     setApiKeyValidation(null)
     setFeedback(t('config.protocolWholeCompletionsApplied'))
+  }
+
+  const applyWholeRouteAnthropic = () => {
+    const profile: Record<string, unknown> = { ...materializeProviderModels(draft, models), api: 'anthropic-messages' }
+    const sanitized = sanitizeProviderCompatForProtocol(profile, 'anthropic-messages').profile
+    setDraft(sanitized)
+    setProtocolResults(null)
+    setApiKeyValidation(null)
+    setFeedback(t('config.protocolWholeAnthropicApplied'))
   }
 
   const splitProtocols = async () => {
@@ -1189,7 +1364,7 @@ export function ConfigPanel({ api, isLoopback, mode = 'config', onSwitchMode, on
         return
       }
     }
-    const presetResult = applyMissingPresets(splitModels, registry.presets)
+    const presetResult = applyMissingPresets(splitModels, registry.presets, presetContext(providerId || 'provider', draft))
     const normalizedModels = presetResult.models.map(model => ({ ...model, id: String(model.id).trim() }))
     if (!PROVIDER_ID_PATTERN.test(id)) {
       setError(t('config.providerIdInvalid'))
@@ -1279,8 +1454,7 @@ export function ConfigPanel({ api, isLoopback, mode = 'config', onSwitchMode, on
 
   const applyRecommendedProtocol = () => {
     if (recommendedProtocol === undefined) return
-    updateProfileString('api', recommendedProtocol)
-    setFeedback(t('config.protocolApplied', { protocol: recommendedProtocol }))
+    switchProtocol(recommendedProtocol)
   }
 
   const chooseProtocolTestModel = (modelId: string) => {
@@ -1473,12 +1647,17 @@ export function ConfigPanel({ api, isLoopback, mode = 'config', onSwitchMode, on
     try {
       const id = providerId.trim()
       const ref = credentialRef.trim()
+      const catalogRoute = isCatalogDraft
+      const rawBaseURL = stringField(draft, 'baseURL').trim()
+      const rawProtocol = stringField(draft, 'api').trim()
       if (!PROVIDER_ID_PATTERN.test(id)) throw new Error(t('config.providerIdInvalid'))
       if (creating && profiles[id] !== undefined) throw new Error(t('config.providerExists'))
       if (!CREDENTIAL_REF_PATTERN.test(ref)) throw new Error(t('config.credentialRefInvalid'))
-      if (stringField(draft, 'baseURL').trim() === '') throw new Error(t('config.baseUrlRequired'))
-      if (!PROTOCOLS.includes(stringField(draft, 'api') as typeof PROTOCOLS[number])) throw new Error(t('config.protocolRequired'))
-      if (models.length === 0 || models.some(model => typeof model.id !== 'string' || model.id.trim() === '')) {
+      if (!catalogRoute && rawBaseURL === '') throw new Error(t('config.baseUrlRequired'))
+      if ((!catalogRoute || rawProtocol !== '') && !PROTOCOLS.includes(rawProtocol as typeof PROTOCOLS[number])) {
+        throw new Error(t('config.protocolRequired'))
+      }
+      if (!catalogRoute && (models.length === 0 || models.some(model => typeof model.id !== 'string' || model.id.trim() === ''))) {
         throw new Error(t('config.modelIdRequired'))
       }
       const duplicateIds = duplicateModelIds(models)
@@ -1487,9 +1666,29 @@ export function ConfigPanel({ api, isLoopback, mode = 'config', onSwitchMode, on
       if (key !== '' && !LEGAL_API_KEY.test(key)) throw new Error(t('config.keyInvalid'))
       const profile = structuredClone(draft)
       profile.apiKeyEnv = ref
-      const normalizedModels = models.map(model => ({ ...model, id: String(model.id).trim() }))
+      if (typeof profile.displayName === 'string') {
+        const trimmedName = profile.displayName.trim()
+        if (trimmedName === '') delete profile.displayName
+        else profile.displayName = trimmedName
+      }
+      if (rawBaseURL === '') delete profile.baseURL
+      else profile.baseURL = rawBaseURL
+      if (rawProtocol === '') delete profile.api
+      else profile.api = rawProtocol
+      const normalizedModels = models.map(model => {
+        const next: Record<string, unknown> = { ...model, id: String(model.id).trim() }
+        if (typeof next.name === 'string') {
+          const trimmed = next.name.trim()
+          if (trimmed === '') delete next.name
+          else next.name = trimmed
+        }
+        return next
+      })
       const overrides = catalogBacked ? catalogOverrides(liveCatalogModels[id] ?? [], normalizedModels) : undefined
-      if (catalogBacked && overrides !== undefined) {
+      if (catalogRoute && normalizedModels.length === 0) {
+        delete profile.models
+        delete profile.modelOverrides
+      } else if (catalogBacked && overrides !== undefined) {
         delete profile.models
         if (Object.keys(overrides).length === 0) delete profile.modelOverrides
         else profile.modelOverrides = overrides
@@ -1559,797 +1758,1023 @@ export function ConfigPanel({ api, isLoopback, mode = 'config', onSwitchMode, on
         ? t('config.presetsFallback', { date: registry.updatedAt, count: registry.presets.length })
         : t('config.presetsBundled', { date: registry.updatedAt, count: registry.presets.length })
 
-  // Dedicated add-provider view: the template gallery lives on its own page so
-  // the model-config card only manages already-configured routes.
-  if (mode === 'catalog') {
-    return (
-      <main className="dmp-config dmp-config-catalog">
-        <section className="dmp-config-toolbar">
-          <div>
-            <strong>{t('config.templateTitle')}</strong>
-            <span>{t('config.templateHint')}</span>
-          </div>
-          <div className="dmp-config-toolbar-actions">
-            <button type="button" onClick={() => onSwitchMode?.('config')}>{t('config.backToConfig')}</button>
-          </div>
-        </section>
-        {error !== null && <div className="dmp-media-error" role="alert">{error}</div>}
-        {feedback !== null && <div className="dmp-media-feedback" aria-live="polite"><strong>{t('config.done')}</strong><span>{feedback}</span></div>}
-        <div className="dmp-config-template-toolbar">
-          <input
-            autoFocus
-            value={templateQuery}
-            onChange={event => setTemplateQuery(event.currentTarget.value)}
-            placeholder={t('config.templateSearch')}
-            aria-label={t('config.templateSearch')}
-          />
-        </div>
-        {[
-          { key: 'custom', label: t('config.templateCustom'), templates: filterTemplates(CUSTOM_TEMPLATES, templateQuery), blank: true },
-          { key: 'subscription', label: t('config.templateSubscription'), templates: filterTemplates(SUBSCRIPTION_TEMPLATES, templateQuery), blank: false },
-          { key: 'catalog', label: t('config.templateCatalog'), templates: filterTemplates(CATALOG_TEMPLATES, templateQuery), blank: false },
-        ].map(group => (
-          <div className="dmp-config-template-group" key={group.key}>
-            <h4>{group.label}</h4>
-            <div className="dmp-config-template-grid">
-              {group.templates.map(template => (
-                <button
-                  key={template.id}
-                  type="button"
-                  className="dmp-config-provider-card"
-                  disabled={busy !== null}
-                  onClick={() => startCreateFromTemplate(template)}
-                  title={`${template.displayName}${template.hint === undefined ? '' : ` · ${template.hint}`}`}
-                >
-                  <span className="dmp-config-provider-card-icon" style={tileStyle(template.icon)}><ProviderIcon id={template.icon} size={22} colored /></span>
-                  <span className="dmp-config-provider-card-main">
-                    <strong>{template.displayName}</strong>
-                    <small>{(() => {
-                      const liveCount = template.catalog === true ? liveCatalogModels[template.id]?.length : undefined
-                      if (liveCount !== undefined) return t('config.templateModelCount', { count: liveCount })
-                      return template.hint ?? (template.models === undefined
-                        ? t('config.templateOauth')
-                        : t('config.templateModelCount', { count: template.models }))
-                    })()}</small>
-                  </span>
-                </button>
-              ))}
-              {group.blank && templateQuery.trim() === '' && (
-                <button type="button" className="dmp-config-provider-card is-blank" disabled={busy !== null} onClick={startCreate}>
-                  <span className="dmp-config-provider-card-icon">＋</span>
-                  <span className="dmp-config-provider-card-main">
-                    <strong>{t('config.templateBlank')}</strong>
-                    <small>{t('config.templateBlankHint')}</small>
-                  </span>
-                </button>
-              )}
-              {group.templates.length === 0 && !group.blank && <div className="dmp-config-empty">{t('config.providerSearchEmpty')}</div>}
-            </div>
-          </div>
-        ))}
-      </main>
-    )
+  // ---- layout state: detail tabs and the dialogs layered above the panel ----
+  const [detailTab, setDetailTab] = useState<'connection' | 'models' | 'advanced'>('connection')
+  const [catalogOpen, setCatalogOpen] = useState(false)
+  const [transferOpen, setTransferOpen] = useState(false)
+  const [editingModelIndex, setEditingModelIndex] = useState<number | null>(null)
+  const [presetInput, setPresetInput] = useState('')
+  const [modalError, setModalError] = useState<string | null>(null)
+  const [batchMenuOpen, setBatchMenuOpen] = useState(false)
+  const batchMenuRef = useRef<HTMLButtonElement>(null)
+  const detailBodyRef = useRef<HTMLDivElement>(null)
+  // Selecting another provider (or starting a new one) lands on its connection form.
+  useEffect(() => {
+    setDetailTab('connection')
+    setEditingModelIndex(null)
+  }, [providerId, creating])
+  // The form opens at its top instead of at the scroll offset left by the previous provider.
+  useEffect(() => {
+    detailBodyRef.current?.scrollTo({ top: 0 })
+  }, [providerId, creating, detailTab])
+  useEffect(() => {
+    if (editingModelIndex !== null && editingModelIndex >= models.length) setEditingModelIndex(null)
+  }, [editingModelIndex, models.length])
+  // Sync preset search text whenever a different model opens in the modal.
+  useEffect(() => {
+    setModalError(null)
+    if (editingModelIndex === null) {
+      setPresetInput('')
+      return
+    }
+    const target = models[editingModelIndex]
+    const matched = target === undefined ? undefined : sourcePreset(target, registry.presets)
+    const manualId = manualPresets[editingModelIndex]
+    const picked = manualId === undefined ? matched : registry.presets.find(preset => preset.id === manualId)
+    setPresetInput(picked?.name ?? '')
+  }, [editingModelIndex])
+
+  const activeCard = creating ? undefined : configuredProviderCards.find(card => card.id === providerId)
+  const detailIcon = activeCard?.icon ?? providerMeta(providerId, draft).icon
+  const detailName = creating
+    ? stringField(draft, 'displayName') || t('config.newProvider')
+    : activeCard?.displayName ?? providerId
+  const detailMeta = providerId === ''
+    ? t('config.templateBlankHint')
+    : [providerId, protocol === '' ? '—' : providerProtocolLabel(protocol), baseURLHost(draft)].filter(Boolean).join(' · ')
+  const detailTabs = [
+    { id: 'connection' as const, label: t('config.tabConnection') },
+    { id: 'models' as const, label: t('config.tabModels'), count: models.length },
+    { id: 'advanced' as const, label: t('config.tabAdvanced') },
+  ]
+  const editingModel = editingModelIndex === null ? undefined : models[editingModelIndex]
+
+  const reasoningSummary = (model: Record<string, unknown>): { state: 'inherit' | 'off' | 'custom'; levels: string } => {
+    const efforts = reasoningEffortsValue(model)
+    if (efforts === undefined) return { state: 'inherit', levels: '' }
+    if (efforts === false) return { state: 'off', levels: '' }
+    return { state: 'custom', levels: REASONING_LEVELS.filter(level => Object.hasOwn(efforts, level)).join(' / ') }
   }
 
-  return (
-    <main className="dmp-config">
-      <section className="dmp-config-toolbar">
-        <div>
-          <strong>{t('config.title')}</strong>
-          <span>{t('config.intro')}</span>
-        </div>
-        <div className="dmp-config-toolbar-actions">
-          {dirty && <span className="dmp-config-dirty">{t('config.unsaved')}</span>}
-          <button type="button" disabled={busy !== null || providerIds.length === 0} onClick={() => void validateAllApiKeys()}>{busy === 'api-key-batch' ? t('config.apiKeyBatchRunning') : t('config.apiKeyBatch')}</button>
-          <button type="button" disabled={busy !== null} onClick={() => void load()}>{t('config.reload')}</button>
-          <button type="button" disabled={busy !== null} onClick={() => onSwitchMode?.('catalog')}>{t('config.addProvider')}</button>
-        </div>
-      </section>
+  const templateGroups = [
+    { key: 'custom', label: t('config.templateCustom'), templates: filterTemplates(CUSTOM_TEMPLATES, templateQuery), blank: true },
+    { key: 'subscription', label: t('config.templateSubscription'), templates: filterTemplates(SUBSCRIPTION_TEMPLATES, templateQuery), blank: false },
+    { key: 'catalog', label: t('config.templateCatalog'), templates: filterTemplates(CATALOG_TEMPLATES, templateQuery), blank: false },
+  ]
 
-      {error !== null && <div className="dmp-media-error" role="alert">{error}</div>}
-      {feedback !== null && <div className="dmp-media-feedback" aria-live="polite"><strong>{t('config.done')}</strong><span>{feedback}</span></div>}
-      {namespace !== null && retryNamespace !== null && <ConfigTransferPanel
-        api={api}
-        namespace={namespace}
-        pluginNamespace={retryNamespace}
-        disabled={busy !== null}
-        beforeImport={confirmDiscard}
-        onBusy={value => setBusy(value ? 'transfer' : null)}
-        onApplied={(next, nextPlugin) => {
-          setNamespace(next)
-          setRetryNamespace(nextPlugin)
-          const selected = Object.keys(providerProfiles(next.user ?? next.value)).sort()
-          const id = selected.includes(providerId) ? providerId : selected[0]
-          if (id !== undefined) openProvider(id, next, nextPlugin)
-        }}
-        t={t}
-      />}
-      {batchApiKeyValidation !== null && (
-        <section className="dmp-config-batch-results" aria-label={t('config.apiKeyBatchResults')}>
-          <div className="dmp-config-batch-heading">
-            <div>
-              <strong>{t('config.apiKeyBatchResults')}</strong>
-              <span>{batchProblemCount === 0 ? t('config.apiKeyBatchAllValid') : t('config.apiKeyBatchProblems', { count: batchProblemCount })}</span>
-            </div>
-            <button type="button" disabled={busy !== null} onClick={() => setBatchApiKeyValidation(null)}>{t('config.apiKeyBatchClose')}</button>
-          </div>
-          <div className="dmp-config-batch-list">
-            {batchApiKeyValidation.map(result => (
-              <article className={`is-${result.status}`} key={result.provider}>
-                <div>
-                  <strong>{result.displayName}</strong>
-                  <span>{result.provider} · {result.credentialRef} · {result.protocol} · {result.model}</span>
-                  <small>{result.message}</small>
-                </div>
-                <div>
-                  <span>{t(apiKeyValidationLabel(result.status))}</span>
-                  {result.credentialSource !== undefined && <small>{result.credentialSource}</small>}
-                  <button type="button" disabled={busy !== null} onClick={() => selectProvider(result.provider)}>{t('config.apiKeyBatchEdit')}</button>
-                </div>
-              </article>
-            ))}
-          </div>
-        </section>
-      )}
-      {compatibilityRepair.changed && (
-        <div className="dmp-config-compat-warning" role="status">
-          <div>
-            <strong>{t('config.reasoningRepairTitle')}</strong>
-            <span>{t('config.reasoningRepairDescription', {
-              count: compatibilityRepair.repairedModels.length,
-              models: compatibilityRepair.repairedModels.join(', '),
-            })}</span>
-          </div>
-          <button type="button" disabled={busy !== null} onClick={() => void save()}>
-            {busy === 'save' ? t('config.saving') : t('config.reasoningRepairApply')}
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLocaleLowerCase() !== 's') return
+      event.preventDefault()
+      if (busy === null && !readOnly && (dirty || creating)) void save()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [busy, creating, dirty, readOnly, save])
+
+  return (
+    <main className="dmp-config" data-narrow-pane={narrowPane}>
+      {/* Master list: every configured provider; selecting one swaps the form on the right. */}
+      <aside className="dmp-config-rail">
+        <div className="dmp-search is-compact">
+          <Icon name="search" size={14} />
+          <input
+            value={providerQuery}
+            onChange={event => setProviderQuery(event.currentTarget.value)}
+            placeholder={t('config.providerSearch')}
+            aria-label={t('config.providerSearch')}
+          />
+          {/* Re-read every provider from DSH; a dirty form asks before its draft is dropped. */}
+          <button type="button" disabled={busy !== null} onClick={() => void load()} title={t('config.reload')} aria-label={t('config.reload')}>
+            <Icon name="refresh" size={13} />
           </button>
         </div>
-      )}
-
-      {providerIds.length === 0 && !creating && (
-        <section className="dmp-config-welcome">
-          <strong>{t('config.emptyTitle')}</strong>
-          <span>{t('config.emptyHint')}</span>
-          <button type="button" className="dmp-media-primary" disabled={busy !== null} onClick={() => onSwitchMode?.('catalog')}>{t('config.addProvider')}</button>
-        </section>
-      )}
-
-      {!(providerIds.length === 0 && !creating) && (
-      <section className="dmp-config-card">
-        <div className="dmp-config-card-heading">
-          <div><h3>{t('config.providerTitle')}</h3><p>{t('config.providerDescription')}</p></div>
-          <div className="dmp-config-provider-actions">
-            {!creating && providerIds.length > 0 && <>
-              <button type="button" disabled={busy !== null} onClick={duplicateProvider}>{t('config.duplicateProvider')}</button>
-              <button type="button" className="dmp-danger" disabled={busy !== null} onClick={() => void deleteProvider()}>{busy === 'delete' ? t('config.deleting') : t('config.deleteProvider')}</button>
-            </>}
-            {creating && providerIds.length > 0 && <button type="button" disabled={busy !== null} onClick={cancelCreate}>{t('config.cancelCreate')}</button>}
-          </div>
+        <div className="dmp-chips" role="group" aria-label={t('config.providerFilterLabel')}>
+          {([
+            ['all', t('config.providerFilterAll'), providerIds.length],
+            ['needs-key', t('config.providerFilterNeedsKey'), configuredProviderCards.filter(card => card.keyDot === 'missing').length],
+            ['free-sync', t('config.providerFilterFreeSync'), configuredProviderCards.filter(card => card.freeSync).length],
+          ] as const).map(([filter, label, count]) => (
+            <button key={filter} type="button" className={`dmp-chip${providerFilter === filter ? ' is-active' : ''}`} aria-pressed={providerFilter === filter} onClick={() => setProviderFilter(filter)}>
+              {label}<small>{count}</small>
+            </button>
+          ))}
         </div>
-
-        <div className="dmp-config-provider-browser">
-            <div className="dmp-config-provider-browser-bar">
-              <input
-                value={providerQuery}
-                onChange={event => setProviderQuery(event.currentTarget.value)}
-                placeholder={t('config.providerSearch')}
-                aria-label={t('config.providerSearch')}
-              />
-              <span>{t('config.providerCount', { count: providerIds.length })}</span>
-            </div>
-            <div className="dmp-config-provider-filters" role="group" aria-label={t('config.providerFilterLabel')}>
-              {([
-                ['all', t('config.providerFilterAll'), providerIds.length],
-                ['needs-key', t('config.providerFilterNeedsKey'), configuredProviderCards.filter(card => card.keyDot === 'missing').length],
-                ['free-sync', t('config.providerFilterFreeSync'), configuredProviderCards.filter(card => card.freeSync).length],
-              ] as const).map(([filter, label, count]) => (
-                <button key={filter} type="button" className={providerFilter === filter ? 'is-active' : ''} onClick={() => setProviderFilter(filter)}>{label}<small>{count}</small></button>
-              ))}
-            </div>
-            <div className="dmp-config-provider-groups">
-            {groupedProviderCards.map(group => (
-              <section key={group.key} className="dmp-config-provider-route-group">
-                {group.routes.length > 1 && (
-                  <header>
-                    <div>
-                      <strong>{group.title}</strong>
-                      <small>{t('config.providerGroupMeta', { routes: group.routes.length, count: group.modelCount })}</small>
-                    </div>
-                    <span className="dmp-config-provider-protocols" aria-label={t('config.protocol')}>
-                      {group.protocols.map(protocol => <em key={protocol}>{providerProtocolLabel(protocol)}</em>)}
-                    </span>
-                  </header>
-                )}
-                <div className="dmp-config-provider-cards">
-                  {group.routes.map(card => (
-                    <button
-                      key={card.id}
-                      type="button"
-                      className={`dmp-config-provider-card${card.active ? ' is-active' : ''}`}
-                      disabled={busy !== null}
-                      onClick={() => selectProvider(card.id)}
-                      title={`${card.displayName} · ${card.id}`}
-                    >
-                      <span className="dmp-config-provider-card-icon" style={tileStyle(card.icon)}><ProviderIcon id={card.icon} size={22} colored /></span>
-                      <span className="dmp-config-provider-card-main">
-                        <strong>{group.routes.length > 1 ? card.id : card.displayName}</strong>
-                        <small>{group.routes.length > 1
-                          ? t('config.providerRouteMeta', { count: card.modelCount, protocol: providerProtocolLabel(card.protocol || '') })
-                          : t('config.providerCardMeta', { count: card.modelCount, protocol: providerProtocolLabel(card.protocol || '—') })}</small>
-                      </span>
-                      {card.freeSync && <em className="dmp-config-provider-card-free">{t('config.freeBadge')}</em>}
-                      <i className={`dmp-key-dot is-${card.keyDot}`} title={t(card.keyDot === 'configured' ? 'config.keyDotConfigured' : card.keyDot === 'missing' ? 'config.keyDotMissing' : 'config.keyDotNone')} aria-hidden="true" />
-                    </button>
-                  ))}
-                </div>
-              </section>
-            ))}
-            {filteredProviderCards.length === 0 && providerIds.length > 0 && <div className="dmp-config-empty">{t('config.providerSearchEmpty')}</div>}
-              <button
-                type="button"
-                className="dmp-config-provider-card is-add"
-                disabled={busy !== null}
-                onClick={() => { onSwitchMode?.('catalog'); setTemplateQuery('') }}
-                title={t('config.templateHint')}
-              >
-                <span className="dmp-config-provider-card-icon">＋</span>
-                <span className="dmp-config-provider-card-main">
-                  <strong>{t('config.addProvider')}</strong>
-                  <small>{t('config.templateSubtitle')}</small>
-                </span>
-              </button>
-            </div>
-          </div>
-
-        <div className="dmp-config-provider-grid">
-          <label className="dmp-media-field">
-            <span>{t('config.providerId')}</span>
-            <input value={providerId} disabled={!creating || busy !== null} onChange={event => { setProviderId(event.currentTarget.value.toLocaleLowerCase()); setProtocolResults(null); setModelProtocolResults(null); setApiKeyValidation(null) }} placeholder="my-provider" />
-          </label>
-          <label className="dmp-media-field">
-            <span>{t('config.displayName')}</span>
-            <input value={stringField(draft, 'displayName')} disabled={readOnly} onChange={event => updateProfileString('displayName', event.currentTarget.value)} placeholder={providerId || 'My Provider'} />
-          </label>
-          <label className="dmp-media-field dmp-config-span-2">
-            <span>{t('config.baseUrl')}</span>
-            <input value={stringField(draft, 'baseURL')} disabled={readOnly} onChange={event => updateProfileString('baseURL', event.currentTarget.value)} placeholder="https://api.example.com/v1" />
-          </label>
-          <label className="dmp-media-field">
-            <span>{t('config.protocol')}</span>
-            <select value={protocol} disabled={readOnly} onChange={event => updateProfileString('api', event.currentTarget.value)}>
-              {PROTOCOLS.map(value => <option key={value} value={value}>{providerProtocolLabel(value)} · {providerProtocolEndpoint(value)}</option>)}
-            </select>
-          </label>
-          <div className="dmp-config-protocol-note">{t('config.protocolNote')}</div>
-          {protocol === 'anthropic-messages' && <div className="dmp-config-protocol-note">{t('config.anthropicProtocolNote')}</div>}
-          <label className="dmp-media-field">
-            <span>{t('config.providerDefaultInput')}</span>
-            <select value={inputMode(draft, 'defaultInput')} disabled={readOnly} onChange={event => setDraft(current => setInputMode(current, event.currentTarget.value as ReturnType<typeof inputMode>, 'defaultInput'))}>
-              <option value="inherit">{t('config.inputDshDefault')}</option>
-              <option value="text">{t('config.inputText')}</option>
-              <option value="text-image">{t('config.inputTextImage')}</option>
-              <option value="image">{t('config.inputImageOnly')}</option>
-            </select>
-          </label>
-          <label className="dmp-media-field">
-            <span>{t('config.credentialRef')}</span>
-            <input value={credentialRef} disabled={readOnly} onChange={event => updateProfileString('apiKeyEnv', event.currentTarget.value)} placeholder={deriveCredentialRef(providerId || 'provider')} />
-          </label>
-          <label className="dmp-media-field dmp-config-key-field">
-            <span>{t('config.apiKey')}</span>
-            <span className="dmp-config-key-input">
-              <input
-                type={keyVisible ? 'text' : 'password'}
-                value={keyDraft}
-                disabled={readOnly || credential?.writable === false}
-                onChange={event => { setKeyDraft(event.currentTarget.value); setProtocolResults(null); setModelProtocolResults(null); setApiKeyValidation(null) }}
-                autoComplete="off"
-                placeholder={credential?.configured ? t('config.keyConfigured') : t('config.keyNotConfigured')}
-              />
-              <button type="button" disabled={busy !== null || keyDraft === ''} onClick={() => setKeyVisible(value => !value)}>{keyVisible ? t('config.hide') : t('config.show')}</button>
-              <button type="button" disabled={busy !== null || !isLoopback || credential?.configured !== true} onClick={() => void reveal()}>{t('config.loadStoredKey')}</button>
-            </span>
-          </label>
-        </div>
-
-        <div className="dmp-config-status-row">
-          <span className={credential?.configured ? 'is-ok' : ''}>
-            {credential?.configured ? t('config.credentialStatusConfigured', { source: credential.source ?? '?' }) : t('config.credentialStatusMissing')}
-          </span>
-          <span>{isLoopback ? t('config.revealLocalReady') : t('config.revealLoopbackOnly')}</span>
-          <label className="dmp-config-protocol-model">
-            <span>{t('config.protocolProbeModel')}</span>
-            <select value={protocolTestModelValue} disabled={busy !== null || protocolTestModel === undefined} onChange={event => chooseProtocolTestModel(event.currentTarget.value)}>
-              {models.filter(model => typeof model.id === 'string' && model.id.trim() !== '').map(model => <option key={model.id as string} value={model.id as string}>{model.id as string}</option>)}
-            </select>
-          </label>
-          <div>
-            <button type="button" disabled={busy !== null} onClick={() => void probe()}>{busy === 'probe' ? t('config.probing') : t('config.probe')}</button>
-            <button type="button" disabled={busy !== null} onClick={() => void readModelList()}>{t('config.modelListRead')}</button>
-            {openRouterProfile && <button type="button" disabled={busy !== null} onClick={() => void scanOpenRouterFreeModels()}>{busy === 'openrouter-free' ? t('config.openRouterFreeScanning') : t('config.openRouterFreeScan')}</button>}
-            <button type="button" disabled={busy !== null || !hasApiKey} onClick={() => void validateApiKey()}>{busy === 'api-key-validation' ? t('config.apiKeyValidating') : t('config.validateApiKey')}</button>
-            <button type="button" disabled={busy !== null || protocolTestModel === undefined || !openAIProtocolProbeSupported} title={openAIProtocolProbeSupported ? undefined : t('config.protocolComparisonUnsupported')} onClick={() => void probeProtocols()}>{busy === 'protocol-probe' ? t('config.protocolProbing') : t('config.protocolProbe')}</button>
-            <button type="button" disabled={busy !== null || models.length === 0 || !hasApiKey || !openAIProtocolProbeSupported} title={openAIProtocolProbeSupported ? undefined : t('config.protocolComparisonUnsupported')} onClick={() => void probeAllModelProtocols()}>{busy === 'protocol-scan' ? t('config.protocolScanning') : t('config.protocolScan')}</button>
-            <button className="dmp-media-primary" type="button" disabled={busy !== null || (!dirty && !compatibilityRepair.changed)} onClick={() => void save()}>{busy === 'save' ? t('config.saving') : t('config.save')}</button>
-          </div>
-        </div>
-        {openRouterFreeCatalog !== null && (
-          <section className="dmp-config-free-picker">
-            <div className="dmp-config-free-picker-heading">
-              <div>
-                <strong>{t('config.openRouterFreePickerTitle')}</strong>
-                <span>{t('config.openRouterFreePickerSummary', {
-                  count: openRouterFreeCatalog.models.length,
-                  selected: openRouterFreeSelection.length,
-                  checkedAt: new Date(openRouterFreeCatalog.checkedAt).toLocaleString(),
-                })}</span>
-              </div>
-              <button type="button" onClick={() => { setOpenRouterFreeCatalog(null); setOpenRouterFreeSelection([]); setOpenRouterFreeQuery('') }}>{t('config.openRouterFreeClose')}</button>
-            </div>
-            <div className="dmp-config-free-picker-toolbar">
-              <input value={openRouterFreeQuery} onChange={event => setOpenRouterFreeQuery(event.currentTarget.value)} placeholder={t('config.openRouterFreeSearch')} />
-              <button type="button" onClick={selectVisibleOpenRouterFreeModels}>{t('config.openRouterFreeSelectVisible')}</button>
-              <button type="button" onClick={selectUnconfiguredOpenRouterFreeModels}>{t('config.openRouterFreeSelectNew')}</button>
-              <button type="button" disabled={openRouterFreeSelection.length === 0} onClick={() => setOpenRouterFreeSelection([])}>{t('config.openRouterFreeClear')}</button>
-            </div>
-            <div className="dmp-config-free-picker-list">
-              {visibleOpenRouterFreeModels.map(model => (
-                <label key={model.id}>
-                  <input type="checkbox" checked={openRouterFreeSelection.includes(model.id)} onChange={() => toggleOpenRouterFreeModel(model.id)} />
-                  <span className="dmp-config-free-picker-model">
-                    <strong>{model.name ?? model.id}{model.reasoning === true && <i className="dmp-config-free-reasoning" title={t('config.openRouterFreeReasoning')}>R</i>}</strong>
-                    <small>{model.id}</small>
-                  </span>
-                  <span className="dmp-config-free-picker-meta">
-                    {configuredModelIds.has(model.id) && <em>{t('config.openRouterFreeConfigured')}</em>}
-                    <small>{t('config.openRouterFreeContext', { value: model.contextWindow?.toLocaleString() ?? '?' })}</small>
-                    <small>{t('config.openRouterFreeOutput', { value: model.maxTokens?.toLocaleString() ?? '?' })}</small>
-                    <small>{model.input.join(' + ')}</small>
-                  </span>
-                </label>
-              ))}
-              {visibleOpenRouterFreeModels.length === 0 && <div className="dmp-config-empty">{t('config.openRouterFreeEmpty')}</div>}
-            </div>
-            <div className="dmp-config-free-picker-footer">
-              <span>{t('config.openRouterFreeImportHint')}</span>
-              <button className="dmp-media-primary" type="button" disabled={openRouterFreeSelection.length === 0} onClick={importOpenRouterFreeModels}>{t('config.openRouterFreeImportSelected', { count: openRouterFreeSelection.length })}</button>
-            </div>
-          </section>
-        )}
-        {modelImport !== null && (
-          <section className="dmp-config-free-picker dmp-config-import-picker">
-            <div className="dmp-config-free-picker-heading">
-              <div>
-                <strong>{t('config.modelImportTitle')}</strong>
-                <span>{t('config.modelImportSummary', { count: modelImport.models.length, selected: modelImport.selection.length })}</span>
-              </div>
-              <button type="button" onClick={() => setModelImport(null)}>{t('config.openRouterFreeClose')}</button>
-            </div>
-            <div className="dmp-config-free-picker-toolbar">
-              <input value={modelImport.query} onChange={event => setModelImport(current => current === null ? null : { ...current, query: event.currentTarget.value })} placeholder={t('config.modelImportSearch')} />
-              <button type="button" onClick={() => setModelImport(current => current === null ? null : {
-                ...current,
-                selection: [...new Set([...current.selection, ...visibleModelImport.map(model => String(model.id))])],
-              })}>{t('config.openRouterFreeSelectVisible')}</button>
-              <button type="button" onClick={() => setModelImport(current => current === null ? null : {
-                ...current,
-                selection: visibleModelImport.map(model => String(model.id)).filter(id => !configuredModelIds.has(id)),
-              })}>{t('config.openRouterFreeSelectNew')}</button>
-              <button type="button" disabled={modelImport.selection.length === 0} onClick={() => setModelImport(current => current === null ? null : { ...current, selection: [] })}>{t('config.openRouterFreeClear')}</button>
-            </div>
-            <div className="dmp-config-free-picker-list">
-              {visibleModelImport.map(model => {
-                const id = String(model.id)
-                return (
-                  <label key={id}>
-                    <input
-                      type="checkbox"
-                      checked={modelImport.selection.includes(id)}
-                      onChange={() => setModelImport(current => current === null ? null : {
-                        ...current,
-                        selection: current.selection.includes(id) ? current.selection.filter(item => item !== id) : [...current.selection, id],
-                      })}
-                    />
-                    <span className="dmp-config-free-picker-model">
-                      <strong>{typeof model.name === 'string' && model.name !== '' ? model.name : id}</strong>
-                      <small>{id}</small>
-                    </span>
-                    <span className="dmp-config-free-picker-meta">
-                      {configuredModelIds.has(id) && <em>{t('config.openRouterFreeConfigured')}</em>}
-                      <small>{t('config.openRouterFreeContext', { value: typeof model.contextWindow === 'number' ? model.contextWindow.toLocaleString() : '?' })}</small>
-                      <small>{t('config.openRouterFreeOutput', { value: typeof model.maxTokens === 'number' ? model.maxTokens.toLocaleString() : '?' })}</small>
-                      {Array.isArray(model.input) && <small>{model.input.join(' + ')}</small>}
-                    </span>
-                  </label>
-                )
-              })}
-              {visibleModelImport.length === 0 && <div className="dmp-config-empty">{t('config.openRouterFreeEmpty')}</div>}
-            </div>
-            <div className="dmp-config-free-picker-footer">
-              <span>{t('config.modelImportHint')}</span>
-              <button className="dmp-media-primary" type="button" disabled={modelImport.selection.length === 0} onClick={importSelectedModels}>{t('config.modelImportSelected', { count: modelImport.selection.length })}</button>
-            </div>
-          </section>
-        )}
-        {protocolResults !== null && (
-          <div className="dmp-config-protocol-results">
-            {protocolResults.map(result => <span className={result.available ? 'is-ok' : 'is-error'} key={result.protocol}>
-              <strong>{result.protocol}</strong>{result.available ? t('config.protocolAvailable') : t('config.protocolUnavailable', { error: result.error ?? '?' })}
-            </span>)}
-            {recommendedProtocol !== undefined && recommendedProtocol !== protocol && <button type="button" disabled={busy !== null} onClick={applyRecommendedProtocol}>{t('config.protocolApplyRecommended', { protocol: recommendedProtocol })}</button>}
-          </div>
-        )}
-        {modelProtocolResults !== null && (
-          <section className="dmp-config-protocol-scan" aria-label={t('config.protocolScanResults')}>
-            <div className="dmp-config-protocol-scan-heading">
-              <div>
-                <strong>{t('config.protocolScanResults')}</strong>
-                <span>{t('config.protocolScanSummary', {
-                  responses: modelProtocolSummary.responses,
-                  completionsOnly: modelProtocolSummary.completionsOnly,
-                  unsupported: modelProtocolSummary.unsupported,
-                })}</span>
-              </div>
-              <div>
-                {protocolSplitPreview !== null && <button className="dmp-media-primary" type="button" disabled={busy !== null} onClick={() => void splitProtocols()}>{busy === 'protocol-split' ? t('config.protocolSplitting') : t('config.protocolSplit')}</button>}
-                {modelProtocolSummary.completionsOnly === modelProtocolResults.length && <button type="button" disabled={busy !== null} onClick={applyWholeRouteCompletions}>{t('config.protocolWholeCompletions')}</button>}
-              </div>
-            </div>
-            {protocolSplitPreview !== null && <p>{t('config.protocolSplitPreview', {
-              responses: protocolSplitPreview.responsesProviderId,
-              completions: protocolSplitPreview.completionsProviderId,
-              count: modelProtocolSummary.completionsOnly,
-            })}</p>}
-            <div className="dmp-config-protocol-scan-list">
-              {modelProtocolResults.map(result => (
-                <article className={`is-${result.classification}`} key={result.model}>
-                  <div><strong>{result.model}</strong><span>{t(protocolClassificationLabel(result.classification))}</span></div>
-                  <small>Responses: {result.responses.available ? t('config.protocolAvailable') : result.responses.error ?? '?'} · Completions: {result.completions.available ? t('config.protocolAvailable') : result.completions.error ?? '?'}</small>
-                </article>
-              ))}
-            </div>
-          </section>
-        )}
-        {apiKeyValidation !== null && (
-          <div className={`dmp-config-key-validation is-${apiKeyValidation.status}`} role="status">
-            <strong>{apiKeyValidation.credentialTarget === 'runtime'
-              ? t('config.apiKeyValidationRuntimeTarget', { source: apiKeyValidation.credentialSource ?? '?' })
-              : t('config.apiKeyValidationDraftTarget')}</strong>
-            <strong>{t(apiKeyValidationLabel(apiKeyValidation.status))}</strong>
-            <span>{apiKeyValidation.message}</span>
-            {apiKeyValidation.runtimeConfigured === false && <span>{t('config.apiKeyValidationDraftOnly')}</span>}
-            {apiKeyValidation.runtimeMatchesDraft === false && <span>{t('config.apiKeyValidationMismatch')}</span>}
-            {apiKeyValidation.draft !== undefined && (
-              <>
-                <strong>{t('config.apiKeyValidationDraftResult')}: {t(apiKeyValidationLabel(apiKeyValidation.draft.status))}</strong>
-                <span>{apiKeyValidation.draft.message}</span>
-              </>
-            )}
-            {apiKeyValidation.status === 'valid' && <span>{t('config.apiKeyValidationScope')}</span>}
-          </div>
-        )}
-      </section>
-      )}
-
-      <section className="dmp-config-card dmp-config-retry-card">
-        <details className="dmp-config-fold">
-          <summary>
-            <span className="dmp-config-fold-title">{t('config.retryTitle')}</span>
-            {retryDraft.enabled && retryDraft.maxRetries === 50 && <span className="dmp-config-retry-preset">{t('config.retryPreset50')}</span>}
-            <span className="dmp-config-fold-state">{retryDraft.enabled ? t('config.retryFoldOn', { retries: retryDraft.maxRetries }) : t('config.retryFoldOff')}</span>
-          </summary>
-          <p className="dmp-config-fold-hint">{t('config.retryDescription')}</p>
-          <div className="dmp-config-provider-grid">
-            <label className="dmp-media-field">
-              <span>{t('config.retryProviderMode')}</span>
-              <select value={retryDraft.enabled ? 'custom' : 'inherit'} disabled={readOnly} onChange={event => setRetryDraft(current => ({
-                ...current,
-                enabled: event.currentTarget.value === 'custom',
-                maxRetries: event.currentTarget.value === 'custom' && current.maxRetries === 0 ? 3 : current.maxRetries,
-              }))}>
-                <option value="inherit">{t('config.retryProviderInherit')}</option>
-                <option value="custom">{t('config.retryProviderCustom')}</option>
-              </select>
-            </label>
-            <label className="dmp-media-field">
-              <span>{t('config.retryProviderCount')}</span>
-              <input type="number" min="0" max={MAX_REQUEST_RETRIES} step="1" value={retryDraft.maxRetries} disabled={readOnly || !retryDraft.enabled} onChange={event => updateProviderRetryCount(event.currentTarget.value)} />
-            </label>
-            <div className="dmp-config-retry-note dmp-config-span-2">
-              <strong>{t('config.retrySafetyTitle')}</strong>
-              <span>{t('config.retrySafetyDescription', { retries: retryDraft.maxRetries, attempts: retryDraft.maxRetries + 1 })}</span>
-            </div>
-          </div>
-        </details>
-      </section>
-
-      {openRouterProfile && !creating && (
-        <section className="dmp-config-card dmp-config-freesync-card">
-          <details className="dmp-config-fold">
-            <summary>
-              <span className="dmp-config-fold-title">{t('config.freeSyncTitle')}</span>
-              <span className="dmp-config-fold-state">{freeSyncDraft?.enabled === true ? t('config.freeSyncOnShort') : t('config.freeSyncOffShort')}</span>
-            </summary>
-            <p className="dmp-config-fold-hint">{t('config.freeSyncDescription')}</p>
-            {freeSyncInfo?.lastSyncAt !== undefined && typeof freeSyncInfo.lastSyncAt === 'string' && (
-              <span className="dmp-config-freesync-state">
-                {typeof freeSyncInfo.total === 'number'
-                  ? t('config.freeSyncStateOk', {
-                    time: new Date(String(freeSyncInfo.lastSyncAt)).toLocaleString(),
-                    total: freeSyncInfo.total,
-                    added: typeof freeSyncInfo.added === 'number' ? freeSyncInfo.added : 0,
-                    removed: typeof freeSyncInfo.removed === 'number' ? freeSyncInfo.removed : 0,
-                  })
-                  : t('config.freeSyncStateAt', { time: new Date(String(freeSyncInfo.lastSyncAt)).toLocaleString() })}
+        <div className="dmp-config-rail-list">
+          {creating && (
+            <div className="dmp-config-provider is-active is-new">
+              <span className="dmp-config-provider-icon"><Icon name="plus" size={18} /></span>
+              <span className="dmp-config-provider-main">
+                <strong>{t('config.newProvider')}</strong>
+                <small>{t('config.unsaved')}</small>
               </span>
-            )}
-          {typeof freeSyncInfo?.error === 'string' && <div className="dmp-media-error" role="alert">{freeSyncInfo.error}</div>}
-          <div className="dmp-config-provider-grid">
-            <label className="dmp-media-field">
-              <span>{t('config.freeSyncToggle')}</span>
-              <select
-                value={freeSyncDraft?.enabled ? 'on' : 'off'}
-                disabled={readOnly}
-                onChange={event => toggleFreeSync(event.currentTarget.value === 'on')}
-              >
-                <option value="off">{t('config.freeSyncOff')}</option>
-                <option value="on">{t('config.freeSyncOn')}</option>
-              </select>
-            </label>
-            <label className="dmp-media-field">
-              <span>{t('config.freeSyncInterval')}</span>
-              <input
-                type="number"
-                min="0"
-                max="168"
-                step="1"
-                value={freeSyncDraft?.intervalHours ?? 6}
-                disabled={readOnly || freeSyncDraft?.enabled !== true}
-                onChange={event => updateFreeSyncInterval(Number(event.currentTarget.value))}
-              />
-            </label>
-            <div className="dmp-config-retry-note dmp-config-span-2">
-              <strong>{t('config.freeSyncBehaviorTitle')}</strong>
-              <span>{t('config.freeSyncBehaviorDescription')}</span>
             </div>
-          </div>
-          <div className="dmp-config-status-row">
-            <span className={freeSyncDraft?.enabled ? 'is-ok' : ''}>
-              {freeSyncDraft?.enabled === true ? t(freeSyncDraft.intervalHours === 0 ? 'config.freeSyncStartupOnly' : 'config.freeSyncActive') : t('config.freeSyncIdle')}
-            </span>
-            <div>
-              <button type="button" disabled={busy !== null} onClick={() => void runFreeSyncNow()}>
-                {busy === 'free-sync' ? t('config.freeSyncRunning') : t('config.freeSyncRun')}
-              </button>
-            </div>
-          </div>
-          </details>
-        </section>
-      )}
-
-      <section className="dmp-config-card dmp-config-model-card">
-        <div className="dmp-config-card-heading">
-          <div><h3>{t('config.modelsTitle')}</h3><p>{t('config.modelsDescription')}</p></div>
-          <div className="dmp-config-heading-actions">
-            <span>{presetStatusText}</span>
-            <input className="dmp-config-model-search" value={modelQuery} onChange={event => setModelQuery(event.currentTarget.value)} placeholder={t('config.searchModels')} aria-label={t('config.searchModels')} />
-            <button type="button" disabled={busy !== null} onClick={() => void refreshPresets()}>{t('config.refreshPresets')}</button>
-            <button type="button" disabled={busy !== null || models.length === 0} onClick={autoApplyPresets}>{t('config.autoPreset')}</button>
-            <button type="button" disabled={busy !== null || models.length === 0} onClick={enableReasoningForProvider}>{t('config.reasoningProviderEnable')}</button>
-            <button type="button" disabled={busy !== null} onClick={addModel}>{t('config.addModel')}</button>
+          )}
+          {filteredProviderCards.map(card => (
+            <button
+              key={card.id}
+              type="button"
+              className={`dmp-config-provider${card.active ? ' is-active' : ''}`}
+              disabled={busy !== null}
+              aria-current={card.active ? 'true' : undefined}
+              onClick={() => selectProvider(card.id)}
+              title={`${card.displayName} · ${card.id}`}
+            >
+              <span className="dmp-config-provider-icon" style={tileStyle(card.icon, card.displayName)}><ProviderIcon id={card.icon} label={card.displayName} size={18} colored /></span>
+              <span className="dmp-config-provider-main">
+                <strong>{card.displayName}</strong>
+                <small>
+                  {protocolShortBadge(card.protocol) !== ''
+                    ? <><em className={`dmp-proto-tag is-${card.protocol}`}>{protocolShortBadge(card.protocol)}</em><span>{t('palette.modelCount', { count: card.modelCount })}</span></>
+                    : <span>{t('config.providerCardMeta', { count: card.modelCount, protocol: providerProtocolLabel(card.protocol || '—') })}</span>}
+                </small>
+              </span>
+              {card.freeSync && <em className="dmp-pill is-free">{t('config.freeBadge')}</em>}
+              <i className={`dmp-key-dot is-${card.keyDot}`} title={t(card.keyDot === 'configured' ? 'config.keyDotConfigured' : card.keyDot === 'missing' ? 'config.keyDotMissing' : 'config.keyDotNone')} aria-hidden="true" />
+            </button>
+          ))}
+          {filteredProviderCards.length === 0 && providerIds.length > 0 && <p className="dmp-config-rail-empty">{t('config.providerSearchEmpty')}</p>}
+          {providerIds.length === 0 && !creating && <p className="dmp-config-rail-empty">{t('config.emptyTitle')}</p>}
+        </div>
+        <div className="dmp-config-rail-foot">
+          <button type="button" className="dmp-btn is-primary is-block" disabled={busy !== null} onClick={() => setCatalogOpen(true)}>
+            <Icon name="plus" size={15} />{t('config.addProvider')}
+          </button>
+          <div className="dmp-config-rail-foot-row">
+            <button type="button" className="dmp-btn" disabled={busy !== null || namespace === null || retryNamespace === null} onClick={() => setTransferOpen(true)}>{t('config.transferShort')}</button>
+            <button type="button" className="dmp-btn" disabled={busy !== null || providerIds.length === 0} onClick={() => void validateAllApiKeys()}>{busy === 'api-key-batch' ? t('config.apiKeyBatchRunning') : t('config.checkKeysShort')}</button>
           </div>
         </div>
-        {catalogBacked && <div className="dmp-config-catalog-note">{t('config.catalogModelsManaged')}</div>}
-        <datalist id="dmp-preset-options">
-          {registry.presets.map(preset => <option key={preset.id} value={preset.name}>{preset.name}</option>)}
-        </datalist>
+      </aside>
 
-        {models.length === 0 && <div className="dmp-config-empty">{t('config.noModels')}</div>}
-        {models.length > 0 && visibleModels.length === 0 && <div className="dmp-config-empty">{t('config.noMatchingModels')}</div>}
-        <div className="dmp-config-models">
-          {renderedModels.map(({ model, index }) => {
-            const automatic = sourcePreset(model, registry.presets)
-            const selectedPresetId = manualPresets[index] ?? automatic?.id ?? ''
-            const selectedPreset = registry.presets.find(preset => preset.id === selectedPresetId)
-            const modelInputMode = inputMode(model)
-            const modelId = typeof model.id === 'string' ? model.id.trim() : ''
-            const retryMode = modelRetryMode(retryDraft, modelId)
-            const reasoningEfforts = reasoningEffortsValue(model)
-            const reasoningMode = reasoningEfforts === undefined ? 'inherit' : reasoningEfforts === false ? 'disabled' : 'custom'
-            return (
-              <article className="dmp-config-model" key={`${String(model.id)}-${index}`}>
-                <div className="dmp-config-model-top">
-                  <span className="dmp-config-model-title">
-                    <strong>{typeof model.name === 'string' && model.name !== '' ? model.name : typeof model.id === 'string' && model.id !== '' ? model.id : `${t('config.model')} ${index + 1}`}</strong>
-                    <code>{modelId}</code>
-                    <span className="dmp-config-model-badges">
-                      {typeof model.contextWindow === 'number' && Number.isFinite(model.contextWindow) && <em title={t('config.contextWindow')}>{formatTokenCount(model.contextWindow)}</em>}
-                      {typeof model.maxTokens === 'number' && Number.isFinite(model.maxTokens) && <em title={t('config.maxTokens')}>↩{formatTokenCount(model.maxTokens)}</em>}
-                      {modelInputMode === 'text-image' && <em title={t('config.inputTextImage')}>👁</em>}
-                      {openRouterProfile && modelId.toLocaleLowerCase().endsWith(':free') && <em className="is-free">{t('config.freeModelBadge')}</em>}
-                      {selectedPreset !== undefined && <em className="is-preset" title={selectedPreset.name}>◈</em>}
-                    </span>
-                  </span>
-                  <div>
-                    <button type="button" disabled={busy !== null} onClick={() => duplicateModel(index)}>{t('config.duplicateModel')}</button>
-                    <button type="button" className="dmp-danger" disabled={busy !== null} onClick={() => removeModel(index)}>{t('config.remove')}</button>
-                  </div>
-                </div>
-                <details className="dmp-config-model-body">
-                  <summary>{t('config.editModel')}</summary>
-                <div className="dmp-config-model-grid">
-                  <label className="dmp-media-field dmp-config-span-2">
-                    <span>{t('config.modelId')}</span>
-                    <input value={typeof model.id === 'string' ? model.id : ''} disabled={readOnly} onChange={event => updateModel(index, setOptionalString(model, 'id', event.currentTarget.value))} />
-                  </label>
-                  <label className="dmp-media-field dmp-config-span-2">
-                    <span>{t('config.modelName')}</span>
-                    <input value={typeof model.name === 'string' ? model.name : ''} disabled={readOnly} onChange={event => updateModel(index, setOptionalString(model, 'name', event.currentTarget.value))} placeholder={t('config.optional')} />
-                  </label>
-                  <label className="dmp-media-field">
-                    <span>{t('config.contextWindow')}</span>
-                    <input inputMode="numeric" value={positiveIntegerText(model.contextWindow)} disabled={readOnly} onChange={event => {
-                      try { updateModel(index, setOptionalPositiveInteger(model, 'contextWindow', event.currentTarget.value)); setError(null) } catch (cause) { setError(messageOf(cause)) }
-                    }} placeholder="262144" />
-                  </label>
-                  <label className="dmp-media-field">
-                    <span>{t('config.maxTokens')}</span>
-                    <input inputMode="numeric" value={positiveIntegerText(model.maxTokens)} disabled={readOnly} onChange={event => {
-                      try { updateModel(index, setOptionalPositiveInteger(model, 'maxTokens', event.currentTarget.value)); setError(null) } catch (cause) { setError(messageOf(cause)) }
-                    }} placeholder="32768" />
-                  </label>
-                  <label className="dmp-media-field">
-                    <span>{t('config.inputTypes')}</span>
-                    <select value={modelInputMode} disabled={readOnly} onChange={event => updateModel(index, setInputMode(model, event.currentTarget.value as ReturnType<typeof inputMode>))}>
-                      <option value="inherit">{t('config.inputInherit')}</option>
-                      <option value="text">{t('config.inputText')}</option>
-                      <option value="text-image">{t('config.inputTextImage')}</option>
-                      <option value="image">{t('config.inputImageOnly')}</option>
-                    </select>
-                  </label>
-                  <div className="dmp-config-model-retry">
-                    <label className="dmp-media-field">
-                      <span>{t('config.retryModelMode')}</span>
-                      <select value={retryMode} disabled={readOnly || modelId === ''} onChange={event => updateModelRetryMode(modelId, event.currentTarget.value as 'inherit' | 'disabled' | 'custom')}>
-                        <option value="inherit">{t('config.retryModelInherit')}</option>
-                        <option value="disabled">{t('config.retryModelDisabled')}</option>
-                        <option value="custom">{t('config.retryModelCustom')}</option>
-                      </select>
-                    </label>
-                    {retryMode === 'custom' && <input type="number" min="1" max={MAX_REQUEST_RETRIES} step="1" value={retryDraft.models[modelId]} disabled={readOnly || modelId === ''} onChange={event => updateModelRetryCount(modelId, event.currentTarget.value)} aria-label={t('config.retryModelCount')} />}
-                  </div>
-                  <div className="dmp-config-preset">
-                    <label className="dmp-media-field">
-                      <span>{t('config.preset')}</span>
-                      <input
-                        list="dmp-preset-options"
-                        value={selectedPreset !== undefined ? selectedPreset.name : selectedPresetId}
+      {/* Detail: the selected provider's form. Switching providers never scrolls. */}
+      <section className="dmp-config-detail" aria-label={detailName}>
+        <header className="dmp-config-detail-head">
+          <button type="button" className="dmp-btn dmp-narrow-back" onClick={() => setNarrowPane('list')}>← {t('config.backToProviders')}</button>
+          <span className="dmp-config-detail-icon" style={tileStyle(detailIcon, detailName)}><ProviderIcon id={detailIcon} label={detailName} size={22} colored /></span>
+          <div className="dmp-config-detail-title">
+            <h3>{detailName}</h3>
+            <p>{detailMeta}</p>
+          </div>
+          {dirty && <span className="dmp-dirty">{t('config.unsaved')}</span>}
+          <div className="dmp-config-detail-actions">
+            {creating && providerIds.length > 0 && <button type="button" className="dmp-btn" disabled={busy !== null} onClick={cancelCreate}>{t('config.cancelCreate')}</button>}
+            {!creating && providerIds.length > 0 && <>
+              <button type="button" className="dmp-btn" disabled={busy !== null} onClick={duplicateProvider}>{t('config.duplicateProvider')}</button>
+              <button type="button" className="dmp-btn is-danger-quiet" disabled={busy !== null} onClick={() => void deleteProvider()}>{busy === 'delete' ? t('config.deleting') : t('config.deleteProvider')}</button>
+            </>}
+          </div>
+          {dirty && <button type="button" className="dmp-btn" disabled={busy !== null} onClick={() => void load()}>{t('config.discardChanges')}</button>}
+          <button type="button" className="dmp-btn is-primary" disabled={busy !== null || readOnly} title={t('config.saveShortcutHint')} onClick={() => void save()}>{busy === 'save' ? t('config.saving') : t('config.save')}</button>
+        </header>
+
+        <nav className="dmp-subtabs" role="tablist" aria-label={t('config.title')}>
+          {detailTabs.map(tab => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={detailTab === tab.id}
+              className={`dmp-subtab${detailTab === tab.id ? ' is-active' : ''}`}
+              onClick={() => setDetailTab(tab.id)}
+            >{tab.label}{tab.count !== undefined && <small>{tab.count}</small>}</button>
+          ))}
+        </nav>
+
+        <div className="dmp-config-detail-body" ref={detailBodyRef}>
+          {error !== null && <div className="dmp-banner is-error" role="alert">{error}</div>}
+          {feedback !== null && <div className="dmp-banner is-ok" role="status" aria-live="polite">{feedback}</div>}
+
+          {providerIds.length === 0 && !creating && (
+            <div className="dmp-welcome">
+              <strong>{t('config.emptyTitle')}</strong>
+              <span>{t('config.emptyHint')}</span>
+              <button type="button" className="dmp-btn is-primary" disabled={busy !== null} onClick={() => setCatalogOpen(true)}>{t('config.addProvider')}</button>
+            </div>
+          )}
+
+          {!(providerIds.length === 0 && !creating) && detailTab === 'connection' && (
+            <>
+              <h4 className="dmp-section-title">{t('config.providerTitle')}</h4>
+              <div className="dmp-form">
+                <label className="dmp-field">
+                  <span>{t('config.displayName')}</span>
+                  <input value={stringField(draft, 'displayName')} disabled={readOnly} onChange={event => updateProfileString('displayName', event.currentTarget.value)} placeholder={providerId || 'My Provider'} />
+                </label>
+                <label className="dmp-field">
+                  <span>{t('config.providerId')}</span>
+                  <input className="is-mono" value={providerId} disabled={!creating || busy !== null} onChange={event => { setProviderId(event.currentTarget.value.toLocaleLowerCase()); setProtocolResults(null); setModelProtocolResults(null); setApiKeyValidation(null) }} placeholder="my-provider" spellCheck={false} />
+                </label>
+                <div className="dmp-field dmp-span-2">
+                  <span>{t('config.protocol')}</span>
+                  <div className="dmp-protocol-grid" role="radiogroup" aria-label={t('config.protocol')}>
+                    {(isCatalogDraft || protocol === '') && (
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={protocol === ''}
+                        className={`dmp-protocol-card${protocol === '' ? ' is-active' : ''}`}
                         disabled={readOnly}
-                        onChange={event => {
-                          const preset = resolvePresetInput(event.currentTarget.value, registry.presets)
-                          setManualPresets(current => ({ ...current, [index]: preset?.id ?? '' }))
-                        }}
-                        placeholder={t('config.noPreset')}
-                      />
-                    </label>
-                    <button type="button" disabled={readOnly || selectedPreset === undefined} onClick={() => applyPreset(index, selectedPresetId)}>{t('config.applyPreset')}</button>
-                    {selectedPreset !== undefined && <a href={selectedPreset.sourceUrl} target="_blank" rel="noreferrer">{selectedPreset.sourceLabel}</a>}
-                    {selectedPreset !== undefined && <small>{[
-                      selectedPreset.input?.join(' + '),
-                      selectedPreset.contextWindow === undefined ? undefined : t('config.presetContext', { value: selectedPreset.contextWindow.toLocaleString() }),
-                      selectedPreset.maxTokens === undefined ? undefined : t('config.presetMaxTokens', { value: selectedPreset.maxTokens.toLocaleString() }),
-                      selectedPreset.reasoningEfforts === undefined ? undefined : t('config.presetReasoningLevels', { count: Object.keys(selectedPreset.reasoningEfforts).length }),
-                    ].filter(Boolean).join(' · ')}</small>}
+                        onClick={() => switchProtocol('')}
+                      >
+                        <span className="dmp-protocol-card-head">
+                          <Icon name="providers" size={14} />
+                          <strong>{t('config.protocolCatalogDefault')}</strong>
+                        </span>
+                        <code>DSH built-in</code>
+                      </button>
+                    )}
+                    {PROTOCOL_CARDS.map(card => {
+                      const active = protocol === card.id
+                      return (
+                        <button
+                          key={card.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          className={`dmp-protocol-card${active ? ' is-active' : ''}`}
+                          disabled={readOnly}
+                          onClick={() => switchProtocol(card.id)}
+                        >
+                          <span className="dmp-protocol-card-head">
+                            <ProviderIcon id={card.icon} size={15} colored />
+                            <strong>{card.title}</strong>
+                            {active && <Icon name="check" size={13} className="dmp-protocol-card-check" />}
+                          </span>
+                          <code>{card.endpoint}</code>
+                        </button>
+                      )
+                    })}
                   </div>
-                </div>
-
-                <details className="dmp-config-reasoning" open={reasoningMode === 'custom'}>
-                  <summary>{t('config.reasoningTitle')}</summary>
-                  <div className="dmp-config-reasoning-toolbar">
-                    <label className="dmp-media-field">
-                      <span>{t('config.reasoningMode')}</span>
-                      <select value={reasoningMode} disabled={readOnly} onChange={event => {
-                        const mode = event.currentTarget.value
-                        if (mode === 'inherit' || mode === 'disabled') updateModel(index, setReasoningMode(model, mode))
-                        else enableReasoningForModel(index)
-                      }}>
-                        <option value="inherit">{t('config.reasoningInherit')}</option>
-                        <option value="disabled">{t('config.reasoningDisabled')}</option>
-                        <option value="custom">{t('config.reasoningAll')}</option>
-                      </select>
-                    </label>
-                    <button type="button" disabled={readOnly} onClick={() => enableReasoningForModel(index)}>{t('config.reasoningEnableAll')}</button>
-                    <small>{t('config.reasoningDescription')}</small>
-                  </div>
-                  {reasoningEfforts !== undefined && reasoningEfforts !== false && (
-                    <div className="dmp-config-reasoning-grid">
-                      {REASONING_LEVELS.map(level => {
-                        const enabled = Object.hasOwn(reasoningEfforts, level)
-                        const wireValue = reasoningEfforts[level]
-                        return (
-                          <label key={level}>
-                            <span><input type="checkbox" checked={enabled} disabled={readOnly} onChange={event => updateModel(index, setReasoningEffort(model, level, event.currentTarget.checked))} /> {level}</span>
-                            <input
-                              value={wireValue ?? ''}
-                              disabled={readOnly || !enabled}
-                              onChange={event => updateModel(index, setReasoningEffort(model, level, true, event.currentTarget.value))}
-                              placeholder={level === 'off' ? t('config.reasoningOffWire') : level}
-                              aria-label={t('config.reasoningWireValue', { level })}
-                            />
-                          </label>
-                        )
-                      })}
+                  {!creating && hasBaseURL && (
+                    <div className="dmp-protocol-branches">
+                      <span>{t('config.protocolBranchLabel')}</span>
+                      {PROTOCOL_CARDS.filter(card => card.id !== protocol).map(card => (
+                        <button
+                          key={card.id}
+                          type="button"
+                          className="dmp-chip"
+                          disabled={busy !== null || readOnly}
+                          onClick={() => cloneAsProtocol(card.id)}
+                        >
+                          <ProviderIcon id={card.icon} size={12} colored />
+                          {t('config.protocolBranchAction', { protocol: card.title })}
+                        </button>
+                      ))}
                     </div>
                   )}
-                </details>
+                </div>
+                <label className="dmp-field dmp-span-2">
+                  <span>{t('config.baseUrl')}</span>
+                  <input className="is-mono" value={stringField(draft, 'baseURL')} disabled={readOnly} onChange={event => updateProfileString('baseURL', event.currentTarget.value)} placeholder={isCatalogDraft ? t('config.protocolCatalogDefault') : 'https://api.example.com/v1'} spellCheck={false} />
+                </label>
+                <p className="dmp-note dmp-span-2">{t('config.protocolNote')}</p>
+                {protocol === 'anthropic-messages' && <p className="dmp-note dmp-span-2">{t('config.anthropicProtocolNote')}</p>}
+                <label className="dmp-field">
+                  <span>{t('config.providerDefaultInput')}</span>
+                  <select value={inputMode(draft, 'defaultInput')} disabled={readOnly} onChange={event => setDraft(current => setInputMode(current, event.currentTarget.value as ReturnType<typeof inputMode>, 'defaultInput'))}>
+                    <option value="inherit">{t('config.inputDshDefault')}</option>
+                    <option value="text">{t('config.inputText')}</option>
+                    <option value="text-image">{t('config.inputTextImage')}</option>
+                    <option value="image">{t('config.inputImageOnly')}</option>
+                  </select>
+                </label>
+                <label className="dmp-field">
+                  <span>{t('config.credentialRef')}</span>
+                  <input className="is-mono" value={stringField(draft, 'apiKeyEnv')} disabled={readOnly} onChange={event => updateProfileString('apiKeyEnv', event.currentTarget.value)} placeholder={deriveCredentialRef(providerId || 'provider')} spellCheck={false} />
+                </label>
+                <label className="dmp-field dmp-span-2">
+                  <span>{t('config.apiKey')}</span>
+                  <span className="dmp-key-input">
+                    <input
+                      className="is-mono"
+                      type={keyVisible ? 'text' : 'password'}
+                      value={keyDraft}
+                      disabled={readOnly || credential?.writable === false}
+                      onChange={event => { setKeyDraft(event.currentTarget.value); setProtocolResults(null); setModelProtocolResults(null); setApiKeyValidation(null) }}
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder={credential?.configured ? t('config.keyConfigured') : t('config.keyNotConfigured')}
+                    />
+                    <button type="button" disabled={busy !== null || keyDraft === ''} onClick={() => setKeyVisible(value => !value)}>{keyVisible ? t('config.hide') : t('config.show')}</button>
+                    <button type="button" disabled={busy !== null || !isLoopback || credential?.configured !== true} onClick={() => void reveal()}>{t('config.loadStoredKey')}</button>
+                  </span>
+                </label>
+              </div>
+              <div className="dmp-statusline">
+                <span className={credential?.configured ? 'is-ok' : 'is-missing'}>
+                  <i className={`dmp-key-dot is-${credential?.configured ? 'configured' : 'missing'}`} aria-hidden="true" />
+                  {credential?.configured
+                    ? (typeof credential.source === 'string' && credential.source.trim() !== ''
+                      ? t('config.credentialStatusConfigured', { source: credential.source })
+                      : t('config.credentialStatusConfiguredNoSource'))
+                    : t('config.credentialStatusMissing')}
+                </span>
+                <span>{isLoopback ? t('config.revealLocalReady') : t('config.revealLoopbackOnly')}</span>
+              </div>
 
-                <details className="dmp-config-compat">
-                  <summary>{t('config.compatibility')}</summary>
-                  {protocol === 'openai-completions' ? (
-                    <div className="dmp-config-compat-grid">
-                      <label className="dmp-media-field">
-                        <span>supportsDeveloperRole</span>
-                        <select value={booleanChoice(compatValue(model, 'supportsDeveloperRole'))} disabled={readOnly} onChange={event => updateModel(index, setCompatField(model, 'supportsDeveloperRole', event.currentTarget.value === '' ? undefined : event.currentTarget.value === 'true'))}>
-                          <option value="">{t('config.inherit')}</option><option value="true">true</option><option value="false">false</option>
-                        </select>
-                      </label>
-                      <label className="dmp-media-field">
-                        <span>supportsReasoningEffort</span>
-                        <select value={booleanChoice(compatValue(model, 'supportsReasoningEffort'))} disabled={readOnly} onChange={event => updateModel(index, setCompatField(model, 'supportsReasoningEffort', event.currentTarget.value === '' ? undefined : event.currentTarget.value === 'true'))}>
-                          <option value="">{t('config.inherit')}</option><option value="true">true</option><option value="false">false</option>
-                        </select>
-                      </label>
-                      <label className="dmp-media-field">
-                        <span>maxTokensField</span>
-                        <select value={typeof compatValue(model, 'maxTokensField') === 'string' ? String(compatValue(model, 'maxTokensField')) : ''} disabled={readOnly} onChange={event => updateModel(index, setCompatField(model, 'maxTokensField', event.currentTarget.value || undefined))}>
-                          <option value="">{t('config.inherit')}</option><option value="max_tokens">max_tokens</option><option value="max_completion_tokens">max_completion_tokens</option>
-                        </select>
-                      </label>
-                      <label className="dmp-media-field">
-                        <span>thinkingFormat</span>
-                        <select value={typeof compatValue(model, 'thinkingFormat') === 'string' ? String(compatValue(model, 'thinkingFormat')) : ''} disabled={readOnly} onChange={event => updateModel(index, setCompatField(model, 'thinkingFormat', event.currentTarget.value || undefined))}>
-                          <option value="">{t('config.inherit')}</option>{THINKING_FORMATS.map(value => <option key={value} value={value}>{value}</option>)}
-                        </select>
-                      </label>
-                      <label className="dmp-media-field">
-                        <span>requiresReasoningContentOnAssistantMessages</span>
-                        <select value={booleanChoice(compatValue(model, 'requiresReasoningContentOnAssistantMessages'))} disabled={readOnly} onChange={event => updateModel(index, setCompatField(model, 'requiresReasoningContentOnAssistantMessages', event.currentTarget.value === '' ? undefined : event.currentTarget.value === 'true'))}>
-                          <option value="">{t('config.inherit')}</option><option value="true">true</option><option value="false">false</option>
-                        </select>
-                      </label>
+              <h4 className="dmp-section-title">{t('config.actionsTitle')}</h4>
+              <div className="dmp-action-groups">
+                <div className="dmp-action-group">
+                  <span className="dmp-action-label">{t('config.actionConnection')}</span>
+                  <button type="button" className="dmp-btn is-tinted" disabled={busy !== null} onClick={() => void probe()}>{busy === 'probe' ? t('config.probing') : t('config.probe')}</button>
+                </div>
+                <div className="dmp-action-group">
+                  <span className="dmp-action-label">{t('config.actionKey')}</span>
+                  <select value={protocolTestModelValue} disabled={busy !== null || protocolTestModel === undefined} onChange={event => chooseProtocolTestModel(event.currentTarget.value)} aria-label={t('config.protocolProbeModel')}>
+                    {models.filter(model => typeof model.id === 'string' && model.id.trim() !== '').map(model => <option key={model.id as string} value={model.id as string}>{modelTitle(model.id as string, typeof model.name === 'string' ? model.name : undefined)}</option>)}
+                  </select>
+                  <button type="button" className="dmp-btn" disabled={busy !== null || !hasApiKey} onClick={() => void validateApiKey()}>{busy === 'api-key-validation' ? t('config.apiKeyValidating') : t('config.validateApiKey')}</button>
+                </div>
+                <div className="dmp-action-group">
+                  <span className="dmp-action-label">{t('config.actionProtocol')}</span>
+                  <button type="button" className="dmp-btn" disabled={busy !== null || protocolTestModel === undefined || !hasBaseURL} title={hasBaseURL ? undefined : t('config.baseUrlRequired')} onClick={() => void probeProtocols()}>{busy === 'protocol-probe' ? t('config.protocolProbing') : t('config.protocolProbe')}</button>
+                  <button type="button" className="dmp-btn" disabled={busy !== null || models.length === 0 || !hasApiKey || !hasBaseURL} title={hasBaseURL ? undefined : t('config.baseUrlRequired')} onClick={() => void probeAllModelProtocols()}>
+                    {busy === 'protocol-scan' && protocolScanProgress !== null
+                      ? t('config.protocolScanningProgress', protocolScanProgress)
+                      : busy === 'protocol-scan' ? t('config.protocolScanning') : t('config.protocolScan')}
+                  </button>
+                  {recommendedProtocol !== undefined && recommendedProtocol !== protocol && <button type="button" className="dmp-btn is-tinted" disabled={busy !== null} onClick={applyRecommendedProtocol}>{t('config.protocolApplyRecommended', { protocol: providerProtocolLabel(recommendedProtocol) })}</button>}
+                </div>
+              </div>
+
+              {protocolResults !== null && (
+                <div className="dmp-result-list">
+                  {protocolResults.map(result => (
+                    <span key={result.protocol} className={`dmp-result-item ${result.available ? 'is-ok' : 'is-error'}`}>
+                      <span className="dmp-result-item-main">
+                        <strong>{providerProtocolLabel(result.protocol)}</strong>
+                        <code>{result.protocol}</code>
+                        {result.latencyMs !== undefined && <em className="dmp-latency">{result.latencyMs}ms</em>}
+                        <span>{result.available ? t('config.protocolAvailable') : t('config.protocolUnavailable', { error: result.error ?? '?' })}</span>
+                      </span>
+                      {result.available && (result.protocol === protocol
+                        ? <em className="dmp-pill is-free">{t('config.protocolCurrentBadge')}</em>
+                        : <button type="button" className="dmp-btn" disabled={busy !== null || readOnly} onClick={() => switchProtocol(result.protocol)}>{t('config.protocolUse')}</button>)}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {modelProtocolResults !== null && (
+                <section className="dmp-card" aria-label={t('config.protocolScanResults')}>
+                  <div className="dmp-card-head">
+                    <div><strong>{t('config.protocolScanResults')}</strong><span>{t('config.protocolScanSummary', modelProtocolSummary)}</span></div>
+                    <div className="dmp-card-actions">
+                      {protocolSplitPreview !== null && <button type="button" className="dmp-btn is-primary" disabled={busy !== null} onClick={() => void splitProtocols()}>{busy === 'protocol-split' ? t('config.protocolSplitting') : t('config.protocolSplit')}</button>}
+                      {modelProtocolSummary.completionsOnly === modelProtocolResults.length && <button type="button" className="dmp-btn" disabled={busy !== null} onClick={applyWholeRouteCompletions}>{t('config.protocolWholeCompletions')}</button>}
+                      {modelProtocolSummary.anthropicOnly === modelProtocolResults.length && <button type="button" className="dmp-btn" disabled={busy !== null} onClick={applyWholeRouteAnthropic}>{t('config.protocolWholeAnthropic')}</button>}
                     </div>
-                  ) : protocol === 'openai-responses' ? (
-                    <div className="dmp-config-compat-grid">
-                      <label className="dmp-media-field">
-                        <span>supportsDeveloperRole</span>
-                        <select value={booleanChoice(compatValue(model, 'supportsDeveloperRole'))} disabled={readOnly} onChange={event => updateModel(index, setCompatField(model, 'supportsDeveloperRole', event.currentTarget.value === '' ? undefined : event.currentTarget.value === 'true'))}>
-                          <option value="">{t('config.inherit')}</option><option value="true">true</option><option value="false">false</option>
-                        </select>
-                      </label>
+                  </div>
+                  {protocolSplitPreview !== null && <p className="dmp-note">{t('config.protocolSplitPreview', {
+                    responses: protocolSplitPreview.responsesProviderId,
+                    completions: protocolSplitPreview.completionsProviderId,
+                    count: modelProtocolSummary.completionsOnly,
+                  })}</p>}
+                  <div className="dmp-card-list">
+                    {modelProtocolResults.map(result => (
+                      <div key={result.model} className={`dmp-card-row is-${result.classification}`}>
+                        <span><strong>{modelTitle(result.model)}</strong><code>{result.model}</code><small>{t(protocolClassificationLabel(result.classification))}</small></span>
+                        <span className="dmp-card-row-side">
+                          <em className={`dmp-pill ${result.responses.available ? 'is-free' : 'is-muted'}`}>Resp {result.responses.available ? '✓' : '✗'}</em>
+                          <em className={`dmp-pill ${result.completions.available ? 'is-free' : 'is-muted'}`}>ChatC {result.completions.available ? '✓' : '✗'}</em>
+                          {result.anthropic !== undefined && <em className={`dmp-pill ${result.anthropic.available ? 'is-free' : 'is-muted'}`}>Ath {result.anthropic.available ? '✓' : '✗'}</em>}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+              {apiKeyValidation !== null && (
+                <div className={`dmp-statusbox is-${apiKeyValidation.status}`} role="status">
+                  <strong>
+                    {t(apiKeyValidationLabel(apiKeyValidation.status))}
+                    {apiKeyValidation.latencyMs !== undefined && <em className="dmp-latency"> {apiKeyValidation.latencyMs}ms</em>}
+                  </strong>
+                  <span>{apiKeyValidation.credentialTarget === 'runtime'
+                    ? t('config.apiKeyValidationRuntimeTarget', { source: apiKeyValidation.credentialSource ?? '?' })
+                    : t('config.apiKeyValidationDraftTarget')}</span>
+                  <span>{apiKeyValidation.message}</span>
+                  {apiKeyValidation.runtimeConfigured === false && <span>{t('config.apiKeyValidationDraftOnly')}</span>}
+                  {apiKeyValidation.runtimeMatchesDraft === false && <span>{t('config.apiKeyValidationMismatch')}</span>}
+                  {apiKeyValidation.draft !== undefined && (
+                    <span>{t('config.apiKeyValidationDraftResult')}: {t(apiKeyValidationLabel(apiKeyValidation.draft.status))} · {apiKeyValidation.draft.message}</span>
+                  )}
+                  {apiKeyValidation.status === 'valid' && <span>{t('config.apiKeyValidationScope')}</span>}
+                </div>
+              )}
+            </>
+          )}
+
+          {!(providerIds.length === 0 && !creating) && detailTab === 'models' && (
+            <>
+              <div className="dmp-models-toolbar">
+                <div className="dmp-search is-compact">
+                  <Icon name="search" size={14} />
+                  <input value={modelQuery} onChange={event => setModelQuery(event.currentTarget.value)} placeholder={t('config.searchModels')} aria-label={t('config.searchModels')} />
+                </div>
+                <button type="button" className="dmp-btn is-primary" disabled={busy !== null} onClick={() => void readModelList()}>{t('config.modelListRead')}</button>
+                {openRouterProfile && <button type="button" className="dmp-btn" disabled={busy !== null} onClick={() => void scanOpenRouterFreeModels()}>{busy === 'openrouter-free' ? t('config.openRouterFreeScanning') : t('config.openRouterFreeScan')}</button>}
+                <button type="button" className="dmp-btn" disabled={busy !== null || readOnly} onClick={addModel}><Icon name="plus" size={15} />{t('config.addModel')}</button>
+                <button
+                  ref={batchMenuRef}
+                  type="button"
+                  className={`dmp-btn${batchMenuOpen ? ' is-open' : ''}`}
+                  aria-haspopup="menu"
+                  aria-expanded={batchMenuOpen}
+                  disabled={busy !== null || readOnly}
+                  onClick={() => setBatchMenuOpen(current => !current)}
+                >{t('config.batchActions')}<Icon name="chevron" size={14} /></button>
+                <Popover open={batchMenuOpen} anchorRef={batchMenuRef} onClose={() => setBatchMenuOpen(false)} width={232} align="right" role="menu" className="dmp-route-menu" label={t('config.batchActions')}>
+                  <button type="button" role="menuitem" className="dmp-route-item" disabled={busy !== null || models.length === 0} onClick={() => { setBatchMenuOpen(false); autoApplyPresets() }}>{t('config.autoPreset')}</button>
+                  <button type="button" role="menuitem" className="dmp-route-item" disabled={busy !== null || models.length === 0} onClick={() => { setBatchMenuOpen(false); enableReasoningForProvider() }}>{t('config.reasoningProviderEnable')}</button>
+                  <button type="button" role="menuitem" className="dmp-route-item" disabled={busy !== null} onClick={() => { setBatchMenuOpen(false); void refreshPresets() }}>{t('config.refreshPresets')}</button>
+                </Popover>
+              </div>
+              <p className="dmp-note">
+                {t('config.modelsDescription')}
+                {presetStatusText === '' ? '' : ` ${presetStatusText}`}
+                {catalogBacked ? ` · ${t('config.catalogModelsManaged')}` : ''}
+              </p>
+              {models.length === 0 && <div className="dmp-empty"><span>{t('config.noModels')}</span></div>}
+              {models.length > 0 && visibleModels.length === 0 && <div className="dmp-empty"><span>{t('config.noMatchingModels')}</span></div>}
+              <div className="dmp-model-list">
+                {renderedModels.map(({ model, index }) => {
+                  const modelId = typeof model.id === 'string' ? model.id.trim() : ''
+                  const name = typeof model.name === 'string' ? model.name : undefined
+                  const reasoning = reasoningSummary(model)
+                  return (
+                    <div className="dmp-model-row" key={`${modelId}-${index}`}>
+                      <button type="button" className="dmp-model-open" disabled={readOnly} onClick={() => setEditingModelIndex(index)} title={t('config.editModel')}>
+                        <span className="dmp-model-title">
+                          <strong>{modelId === '' ? `${t('config.model')} ${index + 1}` : modelTitle(modelId, name)}</strong>
+                          {modelId !== '' && modelAlias(modelId, name) !== undefined && <code>{modelId}</code>}
+                        </span>
+                        <span className="dmp-model-badges">
+                          {typeof model.contextWindow === 'number' && Number.isFinite(model.contextWindow) && <em title={t('config.contextWindow')}>{formatTokenCount(model.contextWindow)}</em>}
+                          {typeof model.maxTokens === 'number' && Number.isFinite(model.maxTokens) && <em title={t('config.maxTokens')}>→ {formatTokenCount(model.maxTokens)}</em>}
+                          {inputMode(model) === 'text-image' && <em title={t('config.inputTextImage')}><Icon name="eye" size={13} /></em>}
+                          {reasoning.state === 'custom' && <em className="is-reasoning" title={t('config.reasoningTitle')}>{t('config.reasoningTitle')} {reasoning.levels}</em>}
+                          {reasoning.state === 'off' && <em title={t('config.reasoningTitle')}>{t('config.reasoningDisabled')}</em>}
+                          {modelKind(modelId) !== 'chat' && <em className="is-kind">{t(`modelKind.${modelKind(modelId)}`)}</em>}
+                          {openRouterProfile && modelId.toLocaleLowerCase().endsWith(':free') && <em className="is-free">{t('config.freeModelBadge')}</em>}
+                        </span>
+                        <span className="dmp-model-edit-cue" aria-hidden="true"><Icon name="edit" size={13} /></span>
+                      </button>
+                      <button type="button" className="dmp-icon-btn" disabled={busy !== null || readOnly} title={t('config.duplicateModel')} aria-label={t('config.duplicateModel')} onClick={() => duplicateModel(index)}><Icon name="copy" size={15} /></button>
+                      <button type="button" className="dmp-icon-btn is-danger" disabled={busy !== null || readOnly} title={t('config.remove')} aria-label={t('config.remove')} onClick={() => removeModel(index)}><Icon name="trash" size={15} /></button>
                     </div>
-                  ) : <p>{t('config.compatNone')}</p>}
-                </details>
-                </details>
-              </article>
-            )
-          })}
+                  )
+                })}
+                {hiddenModels > 0 && (
+                  <button type="button" className="dmp-btn is-ghost is-block" disabled={busy !== null} onClick={() => setShowAllModels(true)}>
+                    {t('config.showAllModels', { count: hiddenModels + renderedModels.length })}
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+
+          {!(providerIds.length === 0 && !creating) && detailTab === 'advanced' && (
+            <>
+              {compatibilityRepair.changed && (
+                <div className="dmp-card is-warn" role="status">
+                  <div className="dmp-card-head">
+                    <div><strong>{t('config.reasoningRepairTitle')}</strong><span>{t('config.reasoningRepairDescription', {
+                      count: compatibilityRepair.repairedModels.length,
+                      models: compatibilityRepair.repairedModels.join(', '),
+                    })}</span></div>
+                    <button type="button" className="dmp-btn is-primary" disabled={busy !== null} onClick={() => void save()}>
+                      {busy === 'save' ? t('config.saving') : t('config.reasoningRepairApply')}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <h4 className="dmp-section-title">
+                {t('config.retryTitle')}
+                <span className="dmp-pill is-muted">{retryDraft.enabled ? t('config.retryFoldOn', { retries: retryDraft.maxRetries }) : t('config.retryFoldOff')}</span>
+                {retryDraft.enabled && retryDraft.maxRetries === 50 && <span className="dmp-pill is-muted">{t('config.retryPreset50')}</span>}
+              </h4>
+              <p className="dmp-note">{t('config.retryDescription')}</p>
+              <div className="dmp-form">
+                <label className="dmp-field">
+                  <span>{t('config.retryProviderMode')}</span>
+                  <select value={retryDraft.enabled ? 'custom' : 'inherit'} disabled={readOnly} onChange={event => setRetryDraft(current => ({
+                    ...current,
+                    enabled: event.currentTarget.value === 'custom',
+                    maxRetries: event.currentTarget.value === 'custom' && current.maxRetries === 0 ? 3 : current.maxRetries,
+                  }))}>
+                    <option value="inherit">{t('config.retryProviderInherit')}</option>
+                    <option value="custom">{t('config.retryProviderCustom')}</option>
+                  </select>
+                </label>
+                <label className="dmp-field">
+                  <span>{t('config.retryProviderCount')}</span>
+                  <input type="number" min="0" max={MAX_REQUEST_RETRIES} step="1" value={retryDraft.maxRetries} disabled={readOnly || !retryDraft.enabled} onChange={event => updateProviderRetryCount(event.currentTarget.value)} />
+                </label>
+                <p className="dmp-note is-warn dmp-span-2"><strong>{t('config.retrySafetyTitle')}</strong>{t('config.retrySafetyDescription', { retries: retryDraft.maxRetries, attempts: retryDraft.maxRetries + 1 })}</p>
+              </div>
+
+              {openRouterProfile && !creating && (
+                <>
+                  <h4 className="dmp-section-title">
+                    {t('config.freeSyncTitle')}
+                    <span className={`dmp-pill ${freeSyncDraft?.enabled === true ? 'is-free' : ''}`}>{freeSyncDraft?.enabled === true ? t('config.freeSyncOnShort') : t('config.freeSyncOffShort')}</span>
+                  </h4>
+                  <p className="dmp-note">
+                    {t('config.freeSyncDescription')}
+                    {freeSyncInfo?.lastSyncAt !== undefined && typeof freeSyncInfo.lastSyncAt === 'string' && (typeof freeSyncInfo.total === 'number'
+                      ? ` ${t('config.freeSyncStateOk', {
+                        time: new Date(String(freeSyncInfo.lastSyncAt)).toLocaleString(),
+                        total: freeSyncInfo.total,
+                        added: typeof freeSyncInfo.added === 'number' ? freeSyncInfo.added : 0,
+                        removed: typeof freeSyncInfo.removed === 'number' ? freeSyncInfo.removed : 0,
+                      })}`
+                      : ` ${t('config.freeSyncStateAt', { time: new Date(String(freeSyncInfo.lastSyncAt)).toLocaleString() })}`)}
+                  </p>
+                  {typeof freeSyncInfo?.error === 'string' && <div className="dmp-banner is-error" role="alert">{freeSyncInfo.error}</div>}
+                  <div className="dmp-form">
+                    <label className="dmp-field">
+                      <span>{t('config.freeSyncToggle')}</span>
+                      <select
+                        value={freeSyncDraft?.enabled ? 'on' : 'off'}
+                        disabled={readOnly}
+                        onChange={event => toggleFreeSync(event.currentTarget.value === 'on')}
+                      >
+                        <option value="off">{t('config.freeSyncOff')}</option>
+                        <option value="on">{t('config.freeSyncOn')}</option>
+                      </select>
+                    </label>
+                    <label className="dmp-field">
+                      <span>{t('config.freeSyncInterval')}</span>
+                      <input
+                        type="number"
+                        min="0"
+                        max="168"
+                        step="1"
+                        value={freeSyncDraft?.intervalHours ?? 6}
+                        disabled={readOnly || freeSyncDraft?.enabled !== true}
+                        onChange={event => updateFreeSyncInterval(Number(event.currentTarget.value))}
+                      />
+                    </label>
+                    <div className="dmp-action-group dmp-span-2">
+                      <span className="dmp-action-label">{t('config.freeSyncBehaviorTitle')}</span>
+                      <span className="dmp-note">{freeSyncDraft?.enabled === true ? t(freeSyncDraft.intervalHours === 0 ? 'config.freeSyncStartupOnly' : 'config.freeSyncActive') : t('config.freeSyncIdle')}</span>
+                      <button type="button" className="dmp-btn" disabled={busy !== null} onClick={() => void runFreeSyncNow()}>
+                        {busy === 'free-sync' ? t('config.freeSyncRunning') : t('config.freeSyncRun')}
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
+            </>
+          )}
         </div>
-        {hiddenModels > 0 && (
-          <button type="button" className="dmp-config-show-all" disabled={busy !== null} onClick={() => setShowAllModels(true)}>
-            {t('config.showAllModels', { count: hiddenModels + renderedModels.length })}
-          </button>
-        )}
       </section>
 
-      {dirty && (
-        <div className="dmp-config-savebar">
-          <span>{t('config.unsaved')}</span>
-          <div>
-            <button type="button" disabled={busy !== null} onClick={() => void load(true)}>{t('config.discardChanges')}</button>
-            <button className="dmp-media-primary" type="button" disabled={busy !== null || (!dirty && !compatibilityRepair.changed)} onClick={() => void save()}>{busy === 'save' ? t('config.saving') : t('config.save')}</button>
+      {catalogOpen && (
+        <Modal title={t('config.templateTitle')} closeLabel={t('palette.close')} onClose={() => setCatalogOpen(false)} wide>
+          <p className="dmp-note">{t('config.templateHint')}</p>
+          <div className="dmp-search is-compact">
+            <Icon name="search" size={14} />
+            <input
+              autoFocus
+              value={templateQuery}
+              onChange={event => setTemplateQuery(event.currentTarget.value)}
+              placeholder={t('config.templateSearch')}
+              aria-label={t('config.templateSearch')}
+            />
           </div>
-        </div>
+          {templateGroups.map(group => (
+            <section key={group.key} className="dmp-template-group">
+              <h4>{group.label}</h4>
+              <div className="dmp-template-grid">
+                {group.templates.map(template => (
+                  <button
+                    key={template.id}
+                    type="button"
+                    className="dmp-template-card"
+                    disabled={busy !== null}
+                    onClick={() => startCreateFromTemplate(template)}
+                    title={`${template.displayName}${template.hint === undefined ? '' : ` · ${template.hint}`}`}
+                  >
+                    <span className="dmp-template-icon" style={tileStyle(template.icon, template.displayName)}><ProviderIcon id={template.icon} label={template.displayName} size={22} colored /></span>
+                    <span className="dmp-template-main">
+                      <strong>{template.displayName}</strong>
+                      <small>{(() => {
+                        const liveCount = template.catalog === true ? liveCatalogModels[template.id]?.length : undefined
+                        if (liveCount !== undefined) return t('config.templateModelCount', { count: liveCount })
+                        return template.hint ?? (template.models === undefined
+                          ? t('config.templateOauth')
+                          : t('config.templateModelCount', { count: template.models }))
+                      })()}</small>
+                    </span>
+                  </button>
+                ))}
+                {group.blank && templateQuery.trim() === '' && (
+                  <button type="button" className="dmp-template-card is-blank" disabled={busy !== null} onClick={() => { setCatalogOpen(false); startCreate() }}>
+                    <span className="dmp-template-icon"><Icon name="plus" size={20} /></span>
+                    <span className="dmp-template-main">
+                      <strong>{t('config.templateBlank')}</strong>
+                      <small>{t('config.templateBlankHint')}</small>
+                    </span>
+                  </button>
+                )}
+                {group.templates.length === 0 && !group.blank && <div className="dmp-empty"><span>{t('config.providerSearchEmpty')}</span></div>}
+              </div>
+            </section>
+          ))}
+        </Modal>
       )}
+
+      {transferOpen && namespace !== null && retryNamespace !== null && (
+        <Modal title={t('transfer.title')} closeLabel={t('palette.close')} onClose={() => setTransferOpen(false)} wide>
+          <ConfigTransferPanel
+            api={api}
+            namespace={namespace}
+            pluginNamespace={retryNamespace}
+            disabled={busy !== null}
+            beforeImport={confirmDiscard}
+            onBusy={value => setBusy(value ? 'transfer' : null)}
+            onApplied={(next, nextPlugin) => {
+              setNamespace(next)
+              setRetryNamespace(nextPlugin)
+              const selected = Object.keys(providerProfiles(next.user ?? next.value)).sort()
+              const id = selected.includes(providerId) ? providerId : selected[0]
+              if (id !== undefined) openProvider(id, next, nextPlugin)
+            }}
+            t={t}
+          />
+        </Modal>
+      )}
+
+      {batchApiKeyValidation !== null && (
+        <Modal title={t('config.apiKeyBatchResults')} closeLabel={t('config.apiKeyBatchClose')} onClose={() => setBatchApiKeyValidation(null)} wide
+          footer={<span className="dmp-note">{batchProblemCount === 0 ? t('config.apiKeyBatchAllValid') : t('config.apiKeyBatchProblems', { count: batchProblemCount })}</span>}>
+          <div className="dmp-card-list">
+            {batchApiKeyValidation.map(result => {
+              const icon = providerMeta(result.provider, { baseURL: result.baseURL }).icon
+              return (
+              <div key={result.provider} className={`dmp-card-row is-${result.status}`}>
+                <span className="dmp-batch-row-title">
+                  <ProviderIcon id={icon} label={result.displayName} size={18} colored />
+                  <span>
+                    <strong>{result.displayName}</strong>
+                    <code>{result.provider} · {result.credentialRef} · {providerProtocolLabel(result.protocol)} · {result.model}</code>
+                    <small>{result.message}</small>
+                  </span>
+                </span>
+                <span className="dmp-card-row-side">
+                  <em className={`dmp-pill is-${result.status === 'valid' ? 'free' : result.status === 'invalid' || result.status === 'blocked' ? 'danger' : 'muted'}`}>{t(apiKeyValidationLabel(result.status))}</em>
+                  {result.credentialSource !== undefined && <small>{result.credentialSource}</small>}
+                  <button type="button" className="dmp-btn" disabled={busy !== null} onClick={() => { setBatchApiKeyValidation(null); selectProvider(result.provider) }}>{t('config.apiKeyBatchEdit')}</button>
+                </span>
+              </div>
+              )
+            })}
+          </div>
+        </Modal>
+      )}
+
+      {openRouterFreeCatalog !== null && (
+        <Modal
+          title={t('config.openRouterFreePickerTitle')}
+          closeLabel={t('config.openRouterFreeClose')}
+          onClose={() => { setOpenRouterFreeCatalog(null); setOpenRouterFreeSelection([]); setOpenRouterFreeQuery('') }}
+          wide
+          footer={(
+            <>
+              <span className="dmp-note">{t('config.openRouterFreeImportHint')}</span>
+              <button type="button" className="dmp-btn is-primary" disabled={openRouterFreeSelection.length === 0} onClick={() => { importOpenRouterFreeModels(); setDetailTab('models') }}>{t('config.openRouterFreeImportSelected', { count: openRouterFreeSelection.length })}</button>
+            </>
+          )}
+        >
+          <p className="dmp-note">{t('config.openRouterFreePickerSummary', {
+            count: openRouterFreeCatalog.models.length,
+            selected: openRouterFreeSelection.length,
+            checkedAt: new Date(openRouterFreeCatalog.checkedAt).toLocaleString(),
+          })}</p>
+          <div className="dmp-picker-toolbar">
+            <div className="dmp-search is-compact">
+              <Icon name="search" size={14} />
+              <input value={openRouterFreeQuery} onChange={event => setOpenRouterFreeQuery(event.currentTarget.value)} placeholder={t('config.openRouterFreeSearch')} aria-label={t('config.openRouterFreeSearch')} />
+            </div>
+            <button type="button" className="dmp-btn" onClick={selectVisibleOpenRouterFreeModels}>{t('config.openRouterFreeSelectVisible')}</button>
+            <button type="button" className="dmp-btn" onClick={selectUnconfiguredOpenRouterFreeModels}>{t('config.openRouterFreeSelectNew')}</button>
+            <button type="button" className="dmp-btn" disabled={openRouterFreeSelection.length === 0} onClick={() => setOpenRouterFreeSelection([])}>{t('config.openRouterFreeClear')}</button>
+          </div>
+          <div className="dmp-picker-list">
+            {visibleOpenRouterFreeModels.map(model => (
+              <label key={model.id} className={openRouterFreeSelection.includes(model.id) ? 'is-checked' : undefined}>
+                <input type="checkbox" checked={openRouterFreeSelection.includes(model.id)} onChange={() => toggleOpenRouterFreeModel(model.id)} />
+                <span className="dmp-picker-main">
+                  <strong>{modelTitle(model.id, model.name)}{model.reasoning === true && <em className="dmp-pill is-reasoning">{t('palette.reasoningBadge')}</em>}</strong>
+                  <small>{model.id}</small>
+                </span>
+                <span className="dmp-picker-meta">
+                  {configuredModelIds.has(model.id) && <em className="dmp-pill is-muted">{t('config.openRouterFreeConfigured')}</em>}
+                  <small>{t('config.openRouterFreeContext', { value: model.contextWindow?.toLocaleString() ?? '?' })}</small>
+                  <small>{t('config.openRouterFreeOutput', { value: model.maxTokens?.toLocaleString() ?? '?' })}</small>
+                  <small>{model.input.join(' + ')}</small>
+                </span>
+              </label>
+            ))}
+            {visibleOpenRouterFreeModels.length === 0 && <div className="dmp-empty"><span>{t('config.openRouterFreeEmpty')}</span></div>}
+          </div>
+        </Modal>
+      )}
+
+      {modelImport !== null && (
+        <Modal
+          title={t('config.modelImportTitle')}
+          closeLabel={t('config.openRouterFreeClose')}
+          onClose={() => setModelImport(null)}
+          wide
+          footer={(
+            <>
+              <span className="dmp-note">{t('config.modelImportHint')}</span>
+              <button type="button" className="dmp-btn is-primary" disabled={modelImport.selection.length === 0} onClick={() => { importSelectedModels(); setDetailTab('models') }}>{t('config.modelImportSelected', { count: modelImport.selection.length })}</button>
+            </>
+          )}
+        >
+          <p className="dmp-note">{t('config.modelImportSummary', { count: modelImport.models.length, selected: modelImport.selection.length })}</p>
+          <div className="dmp-picker-toolbar">
+            <div className="dmp-search is-compact">
+              <Icon name="search" size={14} />
+              <input value={modelImport.query} onChange={event => setModelImport(current => current === null ? null : { ...current, query: event.currentTarget.value })} placeholder={t('config.modelImportSearch')} aria-label={t('config.modelImportSearch')} />
+            </div>
+            <button type="button" className="dmp-btn" onClick={() => setModelImport(current => current === null ? null : {
+              ...current,
+              selection: [...new Set([...current.selection, ...visibleModelImport.map(model => String(model.id))])],
+            })}>{t('config.openRouterFreeSelectVisible')}</button>
+            <button type="button" className="dmp-btn" onClick={() => setModelImport(current => current === null ? null : {
+              ...current,
+              selection: visibleModelImport.map(model => String(model.id)).filter(id => !configuredModelIds.has(id)),
+            })}>{t('config.openRouterFreeSelectNew')}</button>
+            <button type="button" className="dmp-btn" disabled={modelImport.selection.length === 0} onClick={() => setModelImport(current => current === null ? null : { ...current, selection: [] })}>{t('config.openRouterFreeClear')}</button>
+          </div>
+          <div className="dmp-picker-list">
+            {visibleModelImport.map(model => {
+              const id = String(model.id)
+              return (
+                <label key={id} className={modelImport.selection.includes(id) ? 'is-checked' : undefined}>
+                  <input
+                    type="checkbox"
+                    checked={modelImport.selection.includes(id)}
+                    onChange={() => setModelImport(current => current === null ? null : {
+                      ...current,
+                      selection: current.selection.includes(id) ? current.selection.filter(item => item !== id) : [...current.selection, id],
+                    })}
+                  />
+                  <span className="dmp-picker-main">
+                    <strong>{modelTitle(id, typeof model.name === 'string' ? model.name : undefined)}</strong>
+                    <small>{id}</small>
+                  </span>
+                  <span className="dmp-picker-meta">
+                    {configuredModelIds.has(id) && <em className="dmp-pill is-muted">{t('config.openRouterFreeConfigured')}</em>}
+                    <small>{t('config.openRouterFreeContext', { value: typeof model.contextWindow === 'number' ? model.contextWindow.toLocaleString() : '?' })}</small>
+                    <small>{t('config.openRouterFreeOutput', { value: typeof model.maxTokens === 'number' ? model.maxTokens.toLocaleString() : '?' })}</small>
+                    {Array.isArray(model.input) && model.input.length > 0 && <small>{model.input.join(' + ')}</small>}
+                  </span>
+                </label>
+              )
+            })}
+            {visibleModelImport.length === 0 && <div className="dmp-empty"><span>{t('config.openRouterFreeEmpty')}</span></div>}
+          </div>
+        </Modal>
+      )}
+
+      {editingModelIndex !== null && editingModel !== undefined && (() => {
+        const index = editingModelIndex
+        const model = editingModel
+        const modelId = typeof model.id === 'string' ? model.id.trim() : ''
+        const automatic = sourcePreset(model, registry.presets)
+        const resolvedFromInput = resolvePresetInput(presetInput, registry.presets)
+        const selectedPresetId = resolvedFromInput?.id ?? manualPresets[index] ?? (presetInput.trim() === '' ? (automatic?.id ?? '') : '')
+        const selectedPreset = registry.presets.find(preset => preset.id === selectedPresetId)
+        const presetCandidates = selectedPreset === undefined ? findPresetCandidates(presetInput, registry.presets) : []
+        const modelInputMode = inputMode(model)
+        const retryMode = modelRetryMode(retryDraft, modelId)
+        const reasoningEfforts = reasoningEffortsValue(model)
+        const reasoningMode = reasoningEfforts === undefined ? 'inherit' : reasoningEfforts === false ? 'disabled' : 'custom'
+        const title = modelId === '' ? `${t('config.model')} ${index + 1}` : modelTitle(modelId, typeof model.name === 'string' ? model.name : undefined)
+        return (
+          <Modal
+            title={`${t('config.editModel')} · ${title}`}
+            closeLabel={t('config.done')}
+            onClose={() => setEditingModelIndex(null)}
+            wide
+            footer={(
+              <>
+                <button type="button" className="dmp-btn is-danger-quiet" disabled={busy !== null || readOnly} onClick={() => { removeModel(index); setEditingModelIndex(null) }}>{t('config.remove')}</button>
+                <button type="button" className="dmp-btn" disabled={busy !== null || readOnly} onClick={() => { duplicateModel(index); setEditingModelIndex(null) }}>{t('config.duplicateModel')}</button>
+                <button type="button" className="dmp-btn is-primary" onClick={() => setEditingModelIndex(null)}>{t('config.done')}</button>
+              </>
+            )}
+          >
+            <datalist id="dmp-preset-options">
+              {registry.presets.map(preset => <option key={preset.id} value={preset.name}>{preset.id}</option>)}
+            </datalist>
+
+            {modalError !== null && <div className="dmp-banner is-error" role="alert"><span>{modalError}</span><button type="button" onClick={() => setModalError(null)} aria-label={t('palette.close')}>×</button></div>}
+
+            <h4 className="dmp-section-title">{t('config.model')}</h4>
+            <div className="dmp-form">
+              <label className="dmp-field dmp-span-2">
+                <span>{t('config.modelId')}</span>
+                <input className="is-mono" value={typeof model.id === 'string' ? model.id : ''} disabled={readOnly} spellCheck={false} onChange={event => updateModel(index, setOptionalString(model, 'id', event.currentTarget.value))} />
+              </label>
+              <label className="dmp-field dmp-span-2">
+                <span>{t('config.modelName')}</span>
+                <input value={typeof model.name === 'string' ? model.name : ''} disabled={readOnly} onChange={event => updateModel(index, setEditableString(model, 'name', event.currentTarget.value))} placeholder={t('config.optional')} />
+              </label>
+              <label className="dmp-field">
+                <span>{t('config.contextWindow')}</span>
+                <input className="is-mono" inputMode="numeric" value={positiveIntegerText(model.contextWindow)} disabled={readOnly} placeholder="262144" onChange={event => {
+                  try { updateModel(index, setOptionalPositiveInteger(model, 'contextWindow', event.currentTarget.value.replace(/,/gu, ''))); setModalError(null) } catch (cause) { setModalError(messageOf(cause)) }
+                }} />
+              </label>
+              <label className="dmp-field">
+                <span>{t('config.maxTokens')}</span>
+                <input className="is-mono" inputMode="numeric" value={positiveIntegerText(model.maxTokens)} disabled={readOnly} placeholder="32768" onChange={event => {
+                  try { updateModel(index, setOptionalPositiveInteger(model, 'maxTokens', event.currentTarget.value.replace(/,/gu, ''))); setModalError(null) } catch (cause) { setModalError(messageOf(cause)) }
+                }} />
+              </label>
+              <label className="dmp-field">
+                <span>{t('config.inputTypes')}</span>
+                <select value={modelInputMode} disabled={readOnly} onChange={event => updateModel(index, setInputMode(model, event.currentTarget.value as ReturnType<typeof inputMode>))}>
+                  <option value="inherit">{t('config.inputInherit')}</option>
+                  <option value="text">{t('config.inputText')}</option>
+                  <option value="text-image">{t('config.inputTextImage')}</option>
+                  <option value="image">{t('config.inputImageOnly')}</option>
+                </select>
+              </label>
+              <label className="dmp-field">
+                <span>{t('config.retryModelMode')}</span>
+                <span className="dmp-inline-fields">
+                  <select value={retryMode} disabled={readOnly || modelId === ''} onChange={event => updateModelRetryMode(modelId, event.currentTarget.value as 'inherit' | 'disabled' | 'custom')}>
+                    <option value="inherit">{t('config.retryModelInherit')}</option>
+                    <option value="disabled">{t('config.retryModelDisabled')}</option>
+                    <option value="custom">{t('config.retryModelCustom')}</option>
+                  </select>
+                  {retryMode === 'custom' && <input type="number" min="1" max={MAX_REQUEST_RETRIES} step="1" value={retryDraft.models[modelId]} disabled={readOnly || modelId === ''} onChange={event => updateModelRetryCount(modelId, event.currentTarget.value)} aria-label={t('config.retryModelCount')} />}
+                </span>
+              </label>
+            </div>
+
+            <h4 className="dmp-section-title">{t('config.preset')}</h4>
+            <div className="dmp-form">
+              <label className="dmp-field dmp-span-2">
+                <span>{t('config.preset')}</span>
+                <input
+                  list="dmp-preset-options"
+                  value={presetInput}
+                  disabled={readOnly}
+                  placeholder={t('config.noPreset')}
+                  onChange={event => {
+                    const raw = event.currentTarget.value
+                    setPresetInput(raw)
+                    const preset = resolvePresetInput(raw, registry.presets)
+                    setManualPresets(current => ({ ...current, [index]: preset?.id ?? '' }))
+                  }}
+                />
+              </label>
+              {presetCandidates.length > 0 && (
+                <div className="dmp-preset-suggestions dmp-span-2" role="group" aria-label={t('config.presetMatches')}>
+                  {presetCandidates.map(candidate => (
+                    <button
+                      key={candidate.id}
+                      type="button"
+                      className="dmp-chip"
+                      onClick={() => {
+                        setPresetInput(candidate.name)
+                        setManualPresets(current => ({ ...current, [index]: candidate.id }))
+                      }}
+                    >{candidate.name}</button>
+                  ))}
+                </div>
+              )}
+              <div className="dmp-field is-actions dmp-span-2">
+                <button type="button" className="dmp-btn" disabled={readOnly || selectedPreset === undefined} onClick={() => { if (selectedPreset !== undefined) applyPreset(index, selectedPreset.id) }}>{t('config.applyPreset')}</button>
+                {selectedPreset !== undefined && <a href={selectedPreset.sourceUrl} target="_blank" rel="noreferrer">{selectedPreset.sourceLabel}</a>}
+                {selectedPreset !== undefined && <small>{[
+                  selectedPreset.input?.join(' + '),
+                  selectedPreset.contextWindow === undefined ? undefined : t('config.presetContext', { value: selectedPreset.contextWindow.toLocaleString() }),
+                  selectedPreset.maxTokens === undefined ? undefined : t('config.presetMaxTokens', { value: selectedPreset.maxTokens.toLocaleString() }),
+                  selectedPreset.reasoningEfforts === undefined ? undefined : t('config.presetReasoningLevels', { count: Object.keys(selectedPreset.reasoningEfforts).length }),
+                ].filter(Boolean).join(' · ')}</small>}
+              </div>
+            </div>
+
+            <h4 className="dmp-section-title">{t('config.reasoningTitle')}</h4>
+            <p className="dmp-note">{t('config.reasoningDescription')}</p>
+            <div className="dmp-form">
+              <label className="dmp-field">
+                <span>{t('config.reasoningMode')}</span>
+                <select value={reasoningMode} disabled={readOnly} onChange={event => {
+                  const mode = event.currentTarget.value
+                  if (mode === 'inherit' || mode === 'disabled') updateModel(index, setReasoningMode(model, mode))
+                  else enableReasoningForModel(index)
+                }}>
+                  <option value="inherit">{t('config.reasoningInherit')}</option>
+                  <option value="disabled">{t('config.reasoningDisabled')}</option>
+                  <option value="custom">{t('config.reasoningAll')}</option>
+                </select>
+              </label>
+              <div className="dmp-field is-actions">
+                <button type="button" className="dmp-btn" disabled={readOnly} onClick={() => enableReasoningForModel(index)}>{t('config.reasoningEnableAll')}</button>
+              </div>
+              {reasoningEfforts !== undefined && reasoningEfforts !== false && (
+                <div className="dmp-reasoning-grid dmp-span-2">
+                  {REASONING_LEVELS.map(level => {
+                    const enabled = Object.hasOwn(reasoningEfforts, level)
+                    const wireValue = reasoningEfforts[level]
+                    return (
+                      <label key={level} className={enabled ? 'is-on' : undefined}>
+                        <span>
+                          <input type="checkbox" checked={enabled} disabled={readOnly} onChange={event => updateModel(index, setReasoningEffort(model, level, event.currentTarget.checked))} />
+                          {level}
+                        </span>
+                        <input
+                          value={wireValue ?? ''}
+                          disabled={readOnly || !enabled}
+                          spellCheck={false}
+                          placeholder={level === 'off' ? t('config.reasoningOffWire') : level}
+                          aria-label={t('config.reasoningWireValue', { level })}
+                          onChange={event => updateModel(index, setReasoningEffort(model, level, true, event.currentTarget.value))}
+                        />
+                      </label>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+
+            <details className="dmp-fold">
+              <summary>{t('config.compatibility')}</summary>
+              {protocol === 'openai-completions' ? (
+                <div className="dmp-form is-3">
+                  {([
+                    ['supportsDeveloperRole', 'boolean'], ['supportsReasoningEffort', 'boolean'], ['maxTokensField', 'tokens'],
+                    ['thinkingFormat', 'thinking'], ['requiresReasoningContentOnAssistantMessages', 'boolean'], ['supportsStore', 'boolean'], ['supportsStrictMode', 'boolean'],
+                  ] as const).map(([field, kind]) => (
+                    <label className="dmp-field" key={field}>
+                      <span>{field}</span>
+                      <select
+                        value={kind === 'boolean' ? booleanChoice(compatValue(model, field)) : typeof compatValue(model, field) === 'string' ? String(compatValue(model, field)) : ''}
+                        disabled={readOnly}
+                        onChange={event => updateModel(index, setCompatField(model, field, kind === 'boolean'
+                          ? (event.currentTarget.value === '' ? undefined : event.currentTarget.value === 'true')
+                          : (event.currentTarget.value || undefined)))}
+                      >
+                        {kind === 'boolean' && <><option value="">{t('config.inherit')}</option><option value="true">true</option><option value="false">false</option></>}
+                        {kind === 'tokens' && <><option value="">{t('config.inherit')}</option><option value="max_tokens">max_tokens</option><option value="max_completion_tokens">max_completion_tokens</option></>}
+                        {kind === 'thinking' && <><option value="">{t('config.inherit')}</option>{THINKING_FORMATS.map(value => <option key={value} value={value}>{value}</option>)}</>}
+                      </select>
+                    </label>
+                  ))}
+                </div>
+              ) : protocol === 'openai-responses' ? (
+                <div className="dmp-form is-3">
+                  {(['supportsDeveloperRole', 'supportsStrictMode', 'supportsLongCacheRetention'] as const).map(field => (
+                    <label className="dmp-field" key={field}>
+                      <span>{field}</span>
+                      <select value={booleanChoice(compatValue(model, field))} disabled={readOnly} onChange={event => updateModel(index, setCompatField(model, field, event.currentTarget.value === '' ? undefined : event.currentTarget.value === 'true'))}>
+                        <option value="">{t('config.inherit')}</option><option value="true">true</option><option value="false">false</option>
+                      </select>
+                    </label>
+                  ))}
+                </div>
+              ) : protocol === 'anthropic-messages' ? (
+                <div className="dmp-form is-3">
+                  {([
+                    'forceAdaptiveThinking', 'allowEmptySignature', 'supportsTemperature',
+                    'supportsCacheControlOnTools', 'supportsLongCacheRetention', 'supportsEagerToolInputStreaming', 'supportsStrictTools',
+                  ] as const).map(field => (
+                    <label className="dmp-field" key={field}>
+                      <span>{field}</span>
+                      <select value={booleanChoice(compatValue(model, field))} disabled={readOnly} onChange={event => updateModel(index, setCompatField(model, field, event.currentTarget.value === '' ? undefined : event.currentTarget.value === 'true'))}>
+                        <option value="">{t('config.inherit')}</option><option value="true">true</option><option value="false">false</option>
+                      </select>
+                    </label>
+                  ))}
+                </div>
+              ) : <p className="dmp-note">{t('config.compatNone')}</p>}
+            </details>
+          </Modal>
+        )
+      })()}
     </main>
   )
+}
+
+/** Host of a provider's endpoint, for its detail heading. */
+function baseURLHost(profile: Record<string, unknown>): string {
+  const value = stringField(profile, 'baseURL')
+  if (value === '') return ''
+  try {
+    return new URL(value).host
+  } catch {
+    return value
+  }
 }

@@ -1,5 +1,146 @@
 # Changelog
 
+## 0.24.0 - 2026-12-09
+
+A ground-up redesign of the whole panel. Every feature of 0.23.1 stays; the
+layout, the copy and the theme handling were rebuilt.
+
+### Information architecture
+
+- Five top-level tabs — Models / Providers / Media / Relay / Quick — replace
+  the tool entries that sat at the bottom of the left rail.
+- Provider configuration is master-detail: the left pane lists every
+  configured provider (search, reload, needs-key / free-sync filters, key
+  status dots), the right pane shows the selected provider's form at once
+  with Connection / Models / Advanced tabs. Model editing, the template
+  gallery, backup & import and batch key results run in modals. Switching
+  provider scrolls the form back to the top; a dirty form offers "Discard
+  changes".
+- From the model list, "Configure" in the list header jumps straight to the
+  selected provider's form.
+
+### Model list
+
+- Merge duplicates (on by default): one row per model across providers. The
+  row's right side names the current route and counts the others; its menu
+  shows each route's context and max output capacity, switches route, and
+  remembers the choice per model family.
+- Unfavoriting a merged row clears favorites across all member routes in that
+  row, and provider-grouped mode shows vendor/provider brand icons.
+- Rows group by vendor with collapsible sections. Model ids render as
+  readable titles (`claude-sonnet-5` -> Claude Sonnet 5); aliased rows keep
+  the raw id. Non-chat models carry an Image / Video / Audio / Embedding /
+  Rerank tag, and the "Image & video" filter selects them.
+- Added the missing `star` SVG icon (with compile-time `Record<IconName, ...>`
+  enforcement) and replaced raw text `×` buttons with a vector `close` icon.
+- The rail is resizable (180-460px, remembered; double-click the divider to
+  reset), the keyless free lane stays pinned with its FREE pill, and the
+  list header carries the provider name, model count and — for free
+  providers — "Update free models" at the top right.
+- Rows render 100 at a time (was 80).
+
+### Composer seat
+
+- The effort chip shows the level as text. Its popover is a slider-style
+  control centered under the chip and flips above it at the viewport edge.
+  Each stop pairs a concise label with proportionally scaled ascending bars
+  (`effortGlyphScale`) so 3-stop and 8-stop ladders stay visually distinct.
+  Only the stops a model declares are listed.
+
+### Model presets (v7) & provider config
+
+- Rebuilt `assets/model-presets.json` (v7, 696 entries; 378 with
+  vendor-verified `levels` and `routerEfforts`) from `@earendil-works/pi-ai`
+  1.6.1, live OpenRouter, and models.dev catalogs.
+- Prioritized unsuffixed canonical OpenRouter models over `:free` and
+  `:batch`/`:tee` variants so specialized variants cannot overwrite canonical
+  limits; removed forced `supportsStrictMode` from generic OpenAI Completions
+  compat; normalized `input` ordering (`text` before `image`) and canonical
+  effort key order (`off` first).
+- Extended preset alias normalization to strip leading `~` and OpenRouter
+  variant suffixes (`:free`, `:batch`, `:tee`, `:exacto`, `:nitro`, `:floor`,
+  `:online`, `:thinking`, `:extended`).
+- Refreshed built-in provider templates to pi-ai 1.6.1 (`minimax-cn`,
+  `kimi-coding`, `volcengine`, `alibaba`, `baidu`, etc.) with numbered
+  multi-key creation (`deepseek` -> `deepseek-2` / `DeepSeek 2` /
+  `DEEPSEEK_2_API_KEY`) and zero-config built-in catalog saves.
+- Visual 3-protocol selector cards (**OpenAI Responses** / **Chat
+  Completions** / **Anthropic Messages** + catalog default) on the Connection
+  tab: switching protocols automatically strips incompatible `compat` fields,
+  sibling protocol branches (`-responses` / `-completions` / `-anthropic`) can
+  be cloned in one click, and the Model Editor exposes full DSH-supported
+  `compat` controls for all three protocols (including all 7 Anthropic fields
+  and 3 Responses fields).
+- Expanded live protocol probing and full-catalog scanning to test all three
+  protocols (including Anthropic Messages with automatic `/v1/messages` vs
+  `/messages` path resolution), display per-protocol latency (`ms`), and offer
+  one-click switching on every passing protocol.
+- Expanded brand icon coverage with 17 additional vendor/platform logos (Meta,
+  ByteDance/Doubao, Baidu, Microsoft, Amazon, Cohere, Perplexity, Agnes,
+  BankOfAI/B.AI, IBM, Liquid, Meituan, SiliconFlow, Ollama, Kilo,
+  Pollinations, AllenAI) plus deterministic colored monogram badges for custom
+  relays, displayed across the composer trigger, model rail, route picker,
+  provider list, quick profiles, media source tabs, and batch key results.
+- Responsiveness & performance: `useDeferredValue` search filtering,
+  persistent incremental capacity badge cache with parallel concurrency-4
+  fetching, `Ctrl+S` provider save and `/` search shortcuts, live batch-scan
+  progress counts, tactile press feedback, and narrow-window (< 760px)
+  horizontal provider strip + config list/detail switching.
+- Fixed provider/model editor usability issues: spaces preserved while typing
+  display/model names (trimmed on save), interactive preset search with
+  clickable candidate chips in the model editor, inline modal validation
+  errors, immediate sidebar credential status sync on key save, `Add model`
+  opening the editor directly, `supportsStore` toggle in completions compat,
+  monospace styling on technical inputs, and clean `Alt+Shift+N` quick
+  profile badges.
+
+### Theme
+
+- All colors derive from the host's `--dsw-*` tokens through a `--dmp-*`
+  layer, fixing borders that were transparent (a `border-inverted` token
+  that resolves to transparent on several stock skins) and secondary text
+  too faint to read.
+- Fixed stock DSH light/dark primary button contrast (where stock skins set
+  `--dsw-alias-brand-text` equal to `--dsw-alias-brand-primary`) and tuned
+  `dsh-claude-style` terracotta fills (`--dmp-accent-fill`) so solid buttons
+  and active controls meet WCAG AA contrast (>= 4.5:1) across both skins in
+  light and dark modes.
+- Fixed dialog close button alignment across all five tabs, Quick profile
+  grid centering, and double focus outlines inside rounded search inputs.
+- Scrollbars keep the host's skin; the backdrop uses the host's modal mask
+  token.
+- The palette adapts to windows narrower than 760px (single-column forms,
+  icon-only tabs) and to short windows; modals trap and return focus; the
+  reduced-motion preference disables transitions.
+
+### Other views
+
+- Media: one card each for image generation, video generation and video
+  jobs, with OpenRouter / Pollinations (keyless) / Agnes (free) source
+  switches.
+- Quick profiles: a "save the current combination" card above the profile
+  list (rename, update from current, reorder, delete with undo).
+- Relay and backup & import moved onto the shared components.
+
+### Copy and tests
+
+- Chinese and English dictionaries aligned key by key; obsolete navigation
+  labels removed.
+- A committed browser smoke fixture (`tests/browser/`) renders the panel from
+  fictional in-memory data with both `dsh-claude-style` and stock DSH
+  (`?skin=stock`) light and dark tokens, and `?built=1` mounts the shipped
+  `lib/client.js` through `window.__ModuleLoader__` the way the host does.
+- Fixed DSH 0.2 `webServer` registration on loopback B.AI and custom provider
+  relays (`auth: 'anonymous'` alongside strict direct-loopback enforcement) so
+  server-to-server `llm-pi-ai` requests to `/model-palette/api/bai-relay/v1`
+  are not rejected with HTTP 401 by the host session cookie gate.
+- Unit tests for model identity, cross-route merging, vendor presets, catalog
+  materialization, 3-protocol probing and compat sanitization, brand icons,
+  effort glyph scaling, loopback relay registration, and zh/en locale parity
+  (223 tests across 23 suites).
+- README screenshots regenerated from the shipped bundle in both languages
+  and both themes; the project site follows.
+
 ## 0.23.1 - 2026-11-13
 
 - Add the Agnes free lane end to end, gated on the local AGNES_API_KEY
@@ -39,24 +180,23 @@
 
 ## 0.22.0 - 2026-11-13
 
-- Two-step upstream model queries for the keyless lane: the update button first asks which categories to filter (stale models published over a year ago, models without reasoning support) so they never join the query result, then — after the query — asks whether to delete previously configured models upstream no longer carries (listing-missing or explicitly refused). Nothing is ever deleted silently; the new `POST /model-palette/api/free-models/prune` endpoint applies confirmed deletions.
-- Release dates flow from the Kilo `created` field and models.dev `released` facts to drive the one-year staleness rule.
-- The composer-seat effort popover now flips above the chip when opening below would cross the viewport edge (post-mount height correction included).
-- Preset registry v6 (487 → 790 entries): merged the live OpenRouter catalog (context windows, output limits, input modalities, reasoning ladders for 366 models) with zero alias conflicts and every manual entry preserved; batch/tool `:variant` ids are skipped and same-family ids merge into the curated entry.
-
-## 0.22.0 - 2026-11-13
-
-- Two-step upstream queries for the keyless lane: clicking Update first asks
-  which categories to filter (stale = published over a year ago, or models
-  without reasoning support) so they never join the result, then — after the
-  query — asks whether to delete previously configured models the fresh
-  upstream listing no longer carries (or explicitly refuses). Nothing is ever
-  deleted silently; a new `POST /free-models/prune` applies the confirmation.
-- Free-lane entries now carry upstream publish dates (OpenRouter `created`,
-  models.dev `released`) driving the one-year staleness rule.
-- Preset registry v6: rebuilt against the live OpenRouter catalog — 945
-  entries (+458 new models, gaps filled in 4 curated rows) with context,
-  output, modality, and reasoning ladders from `supported_parameters`.
+- Two-step upstream queries for the keyless lane: the update button first
+  asks which categories to filter (stale models published over a year ago,
+  models without reasoning support) so they never join the query result,
+  then — after the query — asks whether to delete previously configured
+  models upstream no longer carries (listing-missing or explicitly refused).
+  Nothing is ever deleted silently; the new
+  `POST /model-palette/api/free-models/prune` endpoint applies confirmed
+  deletions.
+- Free-lane entries carry upstream publish dates (Kilo `created`, OpenRouter
+  `created`, models.dev `released`) to drive the one-year staleness rule.
+- The composer-seat effort popover flips above the chip when opening below
+  would cross the viewport edge (post-mount height correction included).
+- Preset registry v6 (487 -> 790 entries): merged the live OpenRouter catalog
+  (context windows, output limits, input modalities, reasoning ladders) with
+  zero alias conflicts and every manual entry preserved; batch/tool
+  `:variant` ids are skipped and same-family ids merge into the curated
+  entry.
 
 ## 0.21.3 - 2026-11-13
 

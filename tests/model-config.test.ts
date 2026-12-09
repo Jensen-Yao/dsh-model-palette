@@ -14,14 +14,18 @@ import {
   mergeDiscoveredModelsWithPresets,
   materializeProviderModels,
   nextProviderCopyId,
+  providerCopyName,
   prefillFreeReasoningEfforts,
   nextProtocolBranchId,
+  nextProtocolRouteId,
   repairProviderCompatibility,
+  sanitizeProviderCompatForProtocol,
   ensureModelReasoning,
   hasUniversalReasoningEfforts,
   inputMode,
   importSelectedOpenRouterFreeModels,
   setCompatField,
+  setEditableString,
   setInputModality,
   setInputMode,
   setReasoningEffort,
@@ -36,9 +40,24 @@ describe('model configuration helpers', () => {
     expect(deriveCredentialRef('bank-of-ai')).toBe('BANK_OF_AI_API_KEY')
   })
 
-  it('allocates provider copy ids without overwriting an existing route', () => {
-    expect(nextProviderCopyId('bankofai', ['bankofai', 'bankofai-copy'])).toBe('bankofai-copy-2')
+  it('numbers a second route to the same vendor without overwriting an existing one', () => {
+    expect(nextProviderCopyId('deepseek', ['deepseek'])).toBe('deepseek-2')
+    expect(nextProviderCopyId('deepseek', ['deepseek', 'deepseek-2', 'deepseek-3'])).toBe('deepseek-4')
+    expect(nextProviderCopyId('deepseek-2', ['deepseek', 'deepseek-2'])).toBe('deepseek-3')
+    expect(nextProviderCopyId('deepseek-copy', ['deepseek', 'deepseek-copy'])).toBe('deepseek-2')
+    expect(nextProviderCopyId('deepseeknnn', ['deepseeknnn'])).toBe('deepseeknnn-2')
+    expect(nextProviderCopyId('gpt-4', ['gpt-4'])).toBe('gpt-4-2')
+    expect(deriveCredentialRef('deepseek-2')).toBe('DEEPSEEK_2_API_KEY')
+    expect(providerCopyName('DeepSeek', 'deepseek', 'deepseek-2', '{name} {n}')).toBe('DeepSeek 2')
+    expect(providerCopyName('DeepSeek 2', 'deepseek-2', 'deepseek-3', '{name} {n}')).toBe('DeepSeek 3')
+    expect(providerCopyName('GPT 4', 'gpt-4', 'gpt-4-2', '{name} {n}')).toBe('GPT 4 2')
+    expect(providerCopyName('DeepSeek', 'deepseek', 'deepseek-copy', '{name} 副本')).toBe('DeepSeek 副本')
     expect(nextProtocolBranchId('bankofai', ['bankofai', 'bankofai-completions'])).toBe('bankofai-completions-2')
+  })
+
+  it('preserves intermediate spaces while typing free-text labels', () => {
+    expect(setEditableString({}, 'displayName', 'DeepSeek ')).toEqual({ displayName: 'DeepSeek ' })
+    expect(setEditableString({ displayName: 'DeepSeek' }, 'displayName', '')).toEqual({})
   })
 
   it('splits only Completions-only models while preserving route configuration and retry rules', () => {
@@ -279,8 +298,33 @@ describe('model configuration helpers', () => {
       { id: 'gpt-5.6-sol-openai-compact' },
     ], BUNDLED_PRESET_REGISTRY.presets)
     expect(result.applied).toBe(1)
-    expect(result.models[0]).toMatchObject({ contextWindow: 272000, maxTokens: 128000 })
+    expect(result.models[0]).toMatchObject({ contextWindow: 1050000, maxTokens: 128000 })
     expect(result.models[1]).toEqual({ id: 'gpt-5.6-sol-openai-compact' })
+  })
+
+  it('applies presets in the dialect of the route they sit on', () => {
+    const native = applyMissingPresets([{ id: 'deepseek-v4-pro' }], BUNDLED_PRESET_REGISTRY.presets, { protocol: 'openai-completions' })
+    expect(native.models[0]).toMatchObject({
+      contextWindow: 1000000,
+      reasoningEfforts: { off: null, high: 'high', max: 'max' },
+      compat: { thinkingFormat: 'deepseek', supportsReasoningEffort: true },
+    })
+    const viaRouter = applyMissingPresets([{ id: 'deepseek/deepseek-v4-pro' }], BUNDLED_PRESET_REGISTRY.presets, { protocol: 'openai-completions', openRouter: true })
+    expect(viaRouter.models[0]).toMatchObject({ reasoningEfforts: { off: null, xhigh: 'xhigh', high: 'high' }, compat: { thinkingFormat: 'openrouter' } })
+    const responses = applyMissingPresets([{ id: 'deepseek-v4-pro' }], BUNDLED_PRESET_REGISTRY.presets, { protocol: 'openai-responses' })
+    expect(responses.models[0]).toMatchObject({ reasoningEfforts: { off: null, high: 'high', max: 'max' } })
+    expect(responses.models[0]?.compat).toBeUndefined()
+  })
+
+  it('enables the levels a known model actually offers instead of all seven', () => {
+    const profile = { api: 'openai-completions', baseURL: 'https://relay.example/v1' }
+    const glm = applyUniversalReasoningDefaults('relay', profile, { id: 'glm-5.3' }, BUNDLED_PRESET_REGISTRY.presets)
+    // GLM-5.3 always thinks and takes low/high/max.
+    expect(glm.reasoningEfforts).toEqual({ low: 'low', high: 'high', max: 'max' })
+    expect(glm.compat).toMatchObject({ thinkingFormat: 'zai' })
+    const seven = { off: null, minimal: 'minimal', low: 'low', medium: 'medium', high: 'high', xhigh: 'xhigh', max: 'max' }
+    expect(applyUniversalReasoningDefaults('relay', profile, { id: 'mystery-model' }, BUNDLED_PRESET_REGISTRY.presets).reasoningEfforts).toEqual(seven)
+    expect(applyUniversalReasoningDefaults('relay', profile, { id: 'glm-5.3' }).reasoningEfforts).toEqual(seven)
   })
 
   it('merges provider discovery without discarding manual configuration', () => {
@@ -303,7 +347,7 @@ describe('model configuration helpers', () => {
     ], BUNDLED_PRESET_REGISTRY.presets)
     expect(result).toMatchObject({ added: 1, enriched: 0, presetsApplied: 1 })
     expect(result.models[0]).toMatchObject({
-      id: 'gpt-5.6-sol', name: 'Gateway GPT', contextWindow: 272000, maxTokens: 128000, input: ['text', 'image'],
+      id: 'gpt-5.6-sol', name: 'Gateway GPT', contextWindow: 1050000, maxTokens: 128000, input: ['text', 'image'],
     })
   })
 
@@ -379,5 +423,36 @@ describe('free-model reasoning prefill', () => {
   it('leaves lists untouched when no reasoning ids are known', () => {
     const models = [{ id: 'b/thinker:free', name: 'Thinker' }]
     expect(prefillFreeReasoningEfforts(models, new Set())).toEqual({ models, prefilled: 0 })
+  })
+
+  it('sanitizes incompatible compat keys when switching between ChatC, Responses, and Anthropic', () => {
+    const profile = {
+      api: 'openai-completions',
+      models: [{
+        id: 'deepseek-v4-flash',
+        compat: {
+          thinkingFormat: 'deepseek',
+          supportsDeveloperRole: false,
+          supportsLongCacheRetention: true,
+          forceAdaptiveThinking: true,
+        },
+      }],
+    }
+    const toResp = sanitizeProviderCompatForProtocol(profile, 'openai-responses')
+    expect(toResp.stripped).toBe(2)
+    expect((toResp.profile.models as Array<Record<string, unknown>>)[0]!.compat).toEqual({
+      supportsDeveloperRole: false,
+      supportsLongCacheRetention: true,
+    })
+
+    const toAnth = sanitizeProviderCompatForProtocol(profile, 'anthropic-messages')
+    expect(toAnth.stripped).toBe(2)
+    expect((toAnth.profile.models as Array<Record<string, unknown>>)[0]!.compat).toEqual({
+      supportsLongCacheRetention: true,
+      forceAdaptiveThinking: true,
+    })
+
+    expect(nextProtocolRouteId('bankofai', 'openai-responses', ['bankofai'])).toBe('bankofai-responses')
+    expect(nextProtocolRouteId('bankofai-completions', 'anthropic-messages', ['bankofai-completions', 'bankofai-anthropic'])).toBe('bankofai-anthropic-2')
   })
 })

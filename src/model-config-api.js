@@ -153,34 +153,48 @@ async function probeProtocols(ctx, req, res) {
     const baseURL = requireBaseURL(body?.baseURL)
     const models = body?.models === undefined ? undefined : requireProtocolModels(body.models)
     const model = models === undefined ? requireNonEmptyString(body?.model, 'model') : undefined
+    const requestedProtocols = body?.protocols === undefined ? PROTOCOLS : requireProbeProtocols(body.protocols)
     const ref = requireCredentialRef(body?.credentialRef)
     const apiKey = optionalApiKey(body?.apiKey) ?? (await ctx.credentials.resolve(ref))?.value
     if (apiKey === undefined) throw new Error(`credential ${ref} is not configured`)
     if (models !== undefined) {
+      const includeAnthropic = requestedProtocols.includes('anthropic-messages')
       const results = []
       for (let offset = 0; offset < models.length; offset += PROTOCOL_PROBE_CONCURRENCY) {
         results.push(...await Promise.all(models.slice(offset, offset + PROTOCOL_PROBE_CONCURRENCY)
-          .map(model => probeModelProtocols(baseURL, model, apiKey))))
+          .map(model => probeModelProtocols(baseURL, model, apiKey, includeAnthropic))))
       }
       writeJson(res, 200, { ok: true, value: { results } })
       return
     }
-    const results = await Promise.all(PROTOCOLS.map(protocol => probeProtocol(baseURL, model, apiKey, protocol)))
+    const results = await Promise.all(requestedProtocols.map(protocol => probeProtocol(baseURL, model, apiKey, protocol)))
     writeJson(res, 200, { ok: true, value: { results } })
   } catch (error) {
     writeJson(res, 400, { ok: false, error: { message: errorMessage(error) } })
   }
 }
 
-async function probeModelProtocols(baseURL, model, apiKey) {
-  const [completions, responses] = await Promise.all([
+async function probeModelProtocols(baseURL, model, apiKey, includeAnthropic = false) {
+  const probes = [
     probeProtocol(baseURL, model, apiKey, 'openai-completions'),
     probeProtocol(baseURL, model, apiKey, 'openai-responses'),
-  ])
+    ...(includeAnthropic ? [probeProtocol(baseURL, model, apiKey, 'anthropic-messages')] : []),
+  ]
+  const [completions, responses, anthropic] = await Promise.all(probes)
   const classification = responses.available
     ? completions.available ? 'both' : 'responses-preferred'
-    : completions.available ? 'completions-only' : 'unsupported'
-  return { model, responses, completions, classification }
+    : completions.available
+      ? 'completions-only'
+      : anthropic?.available === true
+        ? 'anthropic-only'
+        : 'unsupported'
+  return {
+    model,
+    responses,
+    completions,
+    ...(anthropic === undefined ? {} : { anthropic }),
+    classification,
+  }
 }
 
 async function resolveProviderModels(ctx, req, res) {
@@ -282,11 +296,33 @@ async function validateApiKeysBatch(ctx, req, res) {
   }
 }
 
+function anthropicMessagesPath(baseURL) {
+  const normalized = baseURL.replace(/\/+$/u, '')
+  return /\/v1$/iu.test(normalized) ? '/messages' : '/v1/messages'
+}
+
+function protocolRequestSpec(baseURL, protocol, model) {
+  if (protocol === 'openai-completions') {
+    return {
+      path: '/chat/completions',
+      body: { model, messages: [{ role: 'user', content: 'Reply only with OK.' }], max_tokens: PROBE_MAX_OUTPUT_TOKENS, stream: true },
+    }
+  }
+  if (protocol === 'openai-responses') {
+    return {
+      path: '/responses',
+      body: { model, input: 'Reply only with OK.', max_output_tokens: PROBE_MAX_OUTPUT_TOKENS, stream: true },
+    }
+  }
+  return {
+    path: anthropicMessagesPath(baseURL),
+    body: { model, max_tokens: PROBE_MAX_OUTPUT_TOKENS, messages: [{ role: 'user', content: 'Reply only with OK.' }], stream: true },
+  }
+}
+
 async function probeProtocol(baseURL, model, apiKey, protocol) {
-  const path = protocol === 'openai-completions' ? '/chat/completions' : '/responses'
-  const body = protocol === 'openai-completions'
-    ? { model, messages: [{ role: 'user', content: 'Reply only with OK.' }], max_tokens: PROBE_MAX_OUTPUT_TOKENS, stream: true }
-    : { model, input: 'Reply only with OK.', max_output_tokens: PROBE_MAX_OUTPUT_TOKENS, stream: true }
+  const { path, body } = protocolRequestSpec(baseURL, protocol, model)
+  const started = Date.now()
   try {
     const response = await fetch(`${baseURL.replace(/\/+$/u, '')}${path}`, {
       method: 'POST',
@@ -294,7 +330,8 @@ async function probeProtocol(baseURL, model, apiKey, protocol) {
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(15_000),
     })
-    if (response.ok) return { protocol, available: true }
+    const latencyMs = Math.max(0, Date.now() - started)
+    if (response.ok) return { protocol, available: true, latencyMs }
     const error = await responseMessage(response, apiKey)
     return {
       protocol,
@@ -302,9 +339,10 @@ async function probeProtocol(baseURL, model, apiKey, protocol) {
       httpStatus: response.status,
       failure: classifyProtocolFailure(response.status, error),
       error,
+      latencyMs,
     }
   } catch (error) {
-    return { protocol, available: false, failure: 'transport', error: errorMessage(error, apiKey) }
+    return { protocol, available: false, failure: 'transport', error: errorMessage(error, apiKey), latencyMs: Math.max(0, Date.now() - started) }
   }
 }
 
@@ -335,16 +373,8 @@ async function validateCredential(baseURL, protocol, model, runtimeApiKey, draft
 }
 
 async function validateModelRequest(baseURL, protocol, model, apiKey) {
-  const path = protocol === 'openai-completions'
-    ? '/chat/completions'
-    : protocol === 'openai-responses'
-      ? '/responses'
-      : '/messages'
-  const body = protocol === 'openai-completions'
-    ? { model, messages: [{ role: 'user', content: 'Reply only with OK.' }], max_tokens: PROBE_MAX_OUTPUT_TOKENS, stream: true }
-    : protocol === 'openai-responses'
-      ? { model, input: 'Reply only with OK.', max_output_tokens: PROBE_MAX_OUTPUT_TOKENS, stream: true }
-      : { model, max_tokens: PROBE_MAX_OUTPUT_TOKENS, messages: [{ role: 'user', content: 'Reply only with OK.' }], stream: true }
+  const { path, body } = protocolRequestSpec(baseURL, protocol, model)
+  const started = Date.now()
   try {
     const response = await fetch(`${baseURL.replace(/\/+$/u, '')}${path}`, {
       method: 'POST',
@@ -352,13 +382,14 @@ async function validateModelRequest(baseURL, protocol, model, apiKey) {
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(15_000),
     })
+    const latencyMs = Math.max(0, Date.now() - started)
     const message = response.ok
       ? `HTTP ${response.status}: minimal model request succeeded`
       : await responseMessage(response, apiKey)
     const status = response.ok ? 'valid' : classifyApiKeyStatus(response.status, message)
-    return validationResult(protocol, model, status, 'request', response.status, message)
+    return { ...validationResult(protocol, model, status, 'request', response.status, message), latencyMs }
   } catch (error) {
-    return { protocol, model, status: 'unknown', checkedBy: 'request', message: errorMessage(error, apiKey) }
+    return { protocol, model, status: 'unknown', checkedBy: 'request', message: errorMessage(error, apiKey), latencyMs: Math.max(0, Date.now() - started) }
   }
 }
 
@@ -515,6 +546,14 @@ function requireBaseURL(value) {
 function requireProtocol(value) {
   if (typeof value !== 'string' || !API_KEY_PROTOCOLS.includes(value)) throw new Error('protocol is invalid')
   return value
+}
+
+function requireProbeProtocols(value) {
+  if (!Array.isArray(value) || value.length === 0 || value.length > API_KEY_PROTOCOLS.length) {
+    throw new Error('protocols must list one to three supported protocols')
+  }
+  const unique = [...new Set(value.map(requireProtocol))]
+  return unique
 }
 
 function requireBatchProviders(value) {

@@ -1,10 +1,5 @@
 import type { JSX } from 'react'
 
-interface ProviderIconProps {
-  id: string
-  size?: number
-}
-
 /** Inline monochrome brand glyphs; every path inherits currentColor. */
 const GLYPHS: Record<string, JSX.Element> = {
   openai: (
@@ -42,6 +37,57 @@ const GLYPHS: Record<string, JSX.Element> = {
   ),
   xiaomi: (
     <path d="M4 7h9.5c3.6 0 6.5 2.2 6.5 5s-2.9 5-6.5 5H4v-2.6h9.3c2.1 0 3.7-1 3.7-2.4s-1.6-2.4-3.7-2.4H6.6V17H4V7Zm2.6 2.6v4.8h2.3V9.6H6.6Z" />
+  ),
+  meta: (
+    <path d="M7.2 7c2.1 0 3.6 1.6 4.8 3.5 1.2-1.9 2.7-3.5 4.8-3.5 2.4 0 4.2 2.2 4.2 5s-1.8 5-4.2 5c-2.1 0-3.6-1.5-4.8-3.4C10.8 15.5 9.3 17 7.2 17 4.8 17 3 14.8 3 12s1.8-5 4.2-5Zm0 2.4c-1.1 0-1.9 1.1-1.9 2.6s.8 2.6 1.9 2.6c1.2 0 2.3-1.1 3.4-2.6-1.1-1.5-2.2-2.6-3.4-2.6Zm9.6 0c-1.2 0-2.3 1.1-3.4 2.6 1.1 1.5 2.2 2.6 3.4 2.6 1.1 0 1.9-1.1 1.9-2.6s-.8-2.6-1.9-2.6Z" />
+  ),
+  bytedance: (
+    <path d="M4.5 9.4 7.3 8.2v9.4l-2.8-1.2V9.4Zm4.3-2.6 2.8-1.2v12.8l-2.8-1.2V6.8Zm4.3 3.6 2.8-1.2v8.2l-2.8 1.2v-8.2Zm4.3-5.2 2.8 1.2v12l-2.8 1.2v-14.4Z" />
+  ),
+  baidu: (
+    <path d="M8.3 5.2a1.9 2.5 0 1 1 0 5 1.9 2.5 0 0 1 0-5Zm7.4 0a1.9 2.5 0 1 1 0 5 1.9 2.5 0 0 1 0-5ZM4.6 9.6a1.7 2.2 0 1 1 0 4.4 1.7 2.2 0 0 1 0-4.4Zm14.8 0a1.7 2.2 0 1 1 0 4.4 1.7 2.2 0 0 1 0-4.4ZM12 11.4c2.8 0 5.1 2.2 5.4 4.8.2 1.7-1.1 3-2.9 3-1 0-1.8-.3-2.5-.3s-1.5.3-2.5.3c-1.8 0-3.1-1.3-2.9-3 .3-2.6 2.6-4.8 5.4-4.8Z" />
+  ),
+  microsoft: (
+    <path d="M4 4h7.3v7.3H4V4Zm8.7 0H20v7.3h-7.3V4ZM4 12.7h7.3V20H4v-7.3Zm8.7 0H20V20h-7.3v-7.3Z" />
+  ),
+  amazon: (
+    <path d="M13.7 13.6c-.4.5-1.1.9-1.9.9-1.2 0-2-.8-2-1.9 0-1.6 1.3-2.3 3.9-2.5v-.5c0-.9-.5-1.4-1.5-1.4-.8 0-1.5.3-2.1.7l-.9-1.7c.9-.6 2.1-1 3.4-1 2.3 0 3.6 1.2 3.6 3.5v4.9h-2.3l-.2-1Zm0-1.9c-1.2.1-1.7.4-1.7 1 0 .5.4.8.9.8.5 0 .8-.3.8-.9v-.9ZM4.4 16.9c2.5 1.8 5.8 2.6 9.1 2.2 2.4-.3 4.6-1.2 6.2-2.4.4-.3.8.2.4.6-1.8 1.8-4.5 3.1-7.6 3.3-3.4.2-6.8-.9-8.8-2.9-.4-.4.2-1.1.7-.8Zm14.2-1.3c.6-.3 1.7-.5 2.2-.2.4.3.2 1.6-.4 2.5-.2.3-.5.2-.4-.2.2-.7.4-1.4.2-1.6-.2-.2-.9-.1-1.5 0-.4.1-.5-.3-.1-.5Z" />
+  ),
+  cohere: (
+    <path d="M9.6 6.2c3.2 0 5.4 1.6 5.4 3.8 0 1.8-1.4 3.1-3.9 3.6l-2.3.5c-2.5.5-4.3-1-4.3-3.3 0-2.6 2.1-4.6 5.1-4.6Zm6.6 4.9c1.9 0 3.3 1.4 3.3 3.2 0 2-1.5 3.5-3.6 3.5h-4.7c-1.7 0-2.8-1-2.8-2.4 0-1.2.9-2.2 2.4-2.5l3.5-.7c.6-.1 1.3-1.1 1.9-1.1Z" />
+  ),
+  perplexity: (
+    <path d="M11 3.5h2V8l4-3.2 1.3 1.6-3.7 3h4.9v2h-4.9l3.7 3-1.3 1.6-4-3.2v7.7h-2v-7.7L7 16l-1.3-1.6 3.7-3H4.5v-2h4.9l-3.7-3L7 4.8 11 8V3.5Z" />
+  ),
+  agnes: (
+    <path d="M12 3.5 18.8 19.5h-2.8l-1.5-3.8H9.5L8 19.5H5.2L12 3.5Zm0 4.8-1.6 4.8h3.2L12 8.3ZM18.4 4.2l.7 1.7 1.7.7-1.7.7-.7 1.7-.7-1.7-1.7-.7 1.7-.7.7-1.7Z" />
+  ),
+  bankofai: (
+    <path d="M12 3.6 20 7.6V9.6H4V7.6l8-4ZM5.6 11h2.4v6.2H5.6V11Zm5.2 0h2.4v6.2h-2.4V11Zm5.2 0h2.4v6.2H16V11ZM4 18.4h16V20H4v-1.6Z" />
+  ),
+  ibm: (
+    <path d="M4 6h16v1.8H4V6Zm0 3.4h16v1.8H4V9.4Zm2.2 3.4h11.6v1.8H6.2v-1.8ZM4 16.2h16V18H4v-1.8Z" />
+  ),
+  liquid: (
+    <path d="M12 3.5c3.5 4.2 6.2 7.5 6.2 10.7a6.2 6.2 0 1 1-12.4 0c0-3.2 2.7-6.5 6.2-10.7Zm0 14.3a3.6 3.6 0 0 0 3.6-3.6c0-1.3-.9-3-3.6-6.4-2.7 3.4-3.6 5.1-3.6 6.4a3.6 3.6 0 0 0 3.6 3.6Z" />
+  ),
+  meituan: (
+    <path d="M6.2 5.2 9.4 8h5.2l3.2-2.8.8 4.4c.5.9.8 2 .8 3.2 0 3.8-3.3 6.8-7.4 6.8s-7.4-3-7.4-6.8c0-1.2.3-2.3.8-3.2l.8-4.4ZM9.3 12a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4Zm5.4 0a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4Z" />
+  ),
+  siliconflow: (
+    <path d="M4 8.5c2.2-2.2 5.4-2.2 7.6 0l.8.8c1.1 1.1 2.9 1.1 4 0L20 5.7v3.4l-2 2c-2.2 2.2-5.4 2.2-7.6 0l-.8-.8c-1.1-1.1-2.9-1.1-4 0L4 11.9V8.5Zm0 6.4 1.6-1.6c2.2-2.2 5.4-2.2 7.6 0l.8.8c1.1 1.1 2.9 1.1 4 0l2-2v3.4l-.4.4c-2.2 2.2-5.4 2.2-7.6 0l-.8-.8c-1.1-1.1-2.9-1.1-4 0L4 18.3v-3.4Z" />
+  ),
+  ollama: (
+    <path d="M8.4 4.2c1 0 1.8.8 1.8 1.8v2.2h3.6V6c0-1 .8-1.8 1.8-1.8s1.8.8 1.8 1.8v3.6c1.1 1 1.8 2.5 1.8 4.2 0 3.3-3.2 6-7.2 6s-7.2-2.7-7.2-6c0-1.7.7-3.2 1.8-4.2V6c0-1 .8-1.8 1.8-1.8Zm1.1 8.4a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2Zm5 0a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2Z" />
+  ),
+  kilo: (
+    <path d="M13.6 3.5 6.4 13h5l-1 7.5 7.2-9.5h-5l1-7.5Z" />
+  ),
+  pollinations: (
+    <path d="M12 4.2a2.6 2.6 0 0 1 2.2 4 2.6 2.6 0 0 1 3.6 2.4 2.6 2.6 0 0 1-1.8 4.1 2.6 2.6 0 0 1-4 2.7 2.6 2.6 0 0 1-4-2.7 2.6 2.6 0 0 1-1.8-4.1 2.6 2.6 0 0 1 3.6-2.4 2.6 2.6 0 0 1 2.2-4Zm0 5.4a2.4 2.4 0 1 0 0 4.8 2.4 2.4 0 0 0 0-4.8Z" />
+  ),
+  allenai: (
+    <path d="M12 4 4.8 19.2h3l1.5-3.4h5.4l1.5 3.4h3L12 4Zm0 5.4 1.8 4.2h-3.6L12 9.4Z" />
   ),
   together: (
     <path d="M12 4.5a2.4 2.4 0 1 1 0 4.8 2.4 2.4 0 0 1 0-4.8ZM6.4 13a2.4 2.4 0 1 1 4.8 0 2.4 2.4 0 0 1-4.8 0Zm6.4 0a2.4 2.4 0 1 1 4.8 0 2.4 2.4 0 0 1-4.8 0ZM12 15.8a2.4 2.4 0 1 1 0 4.8 2.4 2.4 0 0 1 0-4.8Z" />
@@ -133,6 +179,23 @@ const BRAND_COLORS: Record<string, string> = {
   qwen: '#7b5cf0',
   xai: '#9ca3af',
   xiaomi: '#ff6900',
+  meta: '#0668e1',
+  bytedance: '#3370ff',
+  baidu: '#2932e1',
+  microsoft: '#00a4ef',
+  amazon: '#ff9900',
+  cohere: '#4f7d6e',
+  perplexity: '#20808d',
+  agnes: '#7c3aed',
+  bankofai: '#2563eb',
+  ibm: '#0f62fe',
+  liquid: '#06b6d4',
+  meituan: '#d97706',
+  siliconflow: '#6366f1',
+  ollama: '#64748b',
+  kilo: '#f59e0b',
+  pollinations: '#10b981',
+  allenai: '#e11d48',
   mistral: '#ff7000',
   nvidia: '#76b900',
   together: '#4f7cf7',
@@ -154,20 +217,88 @@ const BRAND_COLORS: Record<string, string> = {
   tencent: '#0052d9',
 }
 
-/** Brand accent for one icon id; undefined keeps the theme's currentColor. */
-export function providerBrandColor(id: string): string | undefined {
-  return BRAND_COLORS[id]
+const MONOGRAM_PALETTE = [
+  '#3b82f6', '#8b5cf6', '#0ea5e9', '#10b981', '#d97757',
+  '#f59e0b', '#ec4899', '#14b8a6', '#6366f1', '#06b6d4',
+] as const
+
+function hashLabel(value: string): number {
+  let hash = 2166136261
+  for (let i = 0; i < value.length; i += 1) {
+    hash ^= value.charCodeAt(i)
+    hash = Math.imul(hash, 16777619)
+  }
+  return hash >>> 0
+}
+
+function monogramText(label: string): string {
+  const cleaned = label.trim()
+  if (cleaned === '') return '?'
+  const parts = cleaned.split(/[\s\-_./·]+/u).filter(Boolean)
+  if (parts.length >= 2) {
+    const first = [...parts[0]!][0] ?? ''
+    const second = [...parts[1]!][0] ?? ''
+    if (/[a-z0-9]/iu.test(first) && /[a-z0-9]/iu.test(second)) return (first + second).toLocaleUpperCase()
+    return first.toLocaleUpperCase()
+  }
+  const chars = [...cleaned]
+  if (chars.length >= 2 && /[a-z0-9]/iu.test(chars[0]!) && /[a-z0-9]/iu.test(chars[1]!)) {
+    return (chars[0]! + chars[1]!).toLocaleUpperCase()
+  }
+  return (chars[0] ?? '?').toLocaleUpperCase()
+}
+
+/** Brand accent for one icon id (or deterministic hue for a custom label). */
+export function providerBrandColor(id: string, label?: string): string | undefined {
+  if (BRAND_COLORS[id] !== undefined) return BRAND_COLORS[id]
+  const trimmed = label?.trim() ?? ''
+  if (id === 'generic' && trimmed !== '') {
+    return MONOGRAM_PALETTE[hashLabel(trimmed.toLocaleLowerCase()) % MONOGRAM_PALETTE.length]
+  }
+  return undefined
 }
 
 interface ProviderIconProps {
   id: string
+  /** Optional display name or route id used for a crisp monogram badge when no brand logo matches. */
+  label?: string
   size?: number
   /** Render with the brand accent instead of currentColor. */
   colored?: boolean
 }
 
-export function ProviderIcon({ id, size = 20, colored = false }: ProviderIconProps): JSX.Element {
-  const glyph = GLYPHS[id] ?? GLYPHS.generic
+export function ProviderIcon({ id, label, size = 20, colored = false }: ProviderIconProps): JSX.Element {
+  const knownGlyph = id !== 'generic' ? GLYPHS[id] : undefined
+  const trimmedLabel = label?.trim() ?? ''
+  if (knownGlyph === undefined && trimmedLabel !== '') {
+    const accent = colored === true ? providerBrandColor('generic', trimmedLabel) : undefined
+    const initials = monogramText(trimmedLabel)
+    return (
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 24 24"
+        style={accent === undefined ? undefined : { color: accent }}
+        aria-hidden="true"
+        focusable="false"
+        className="dmp-provider-icon is-monogram"
+      >
+        <rect x="2.5" y="2.5" width="19" height="19" rx="5.5" fill="currentColor" fillOpacity="0.16" stroke="currentColor" strokeOpacity="0.42" strokeWidth="1.25" />
+        <text
+          x="12"
+          y="12.6"
+          textAnchor="middle"
+          dominantBaseline="central"
+          fill="currentColor"
+          fontSize={initials.length > 1 ? '9.6' : '11.4'}
+          fontWeight="700"
+          fontFamily="ui-sans-serif, system-ui, -apple-system, sans-serif"
+          letterSpacing="-0.3"
+        >{initials}</text>
+      </svg>
+    )
+  }
+  const glyph = knownGlyph ?? GLYPHS.generic
   const color = colored === true ? BRAND_COLORS[id] : undefined
   return (
     <svg

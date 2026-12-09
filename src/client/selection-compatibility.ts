@@ -1,4 +1,5 @@
 import { ensureModelReasoning, providerProfiles, repairProviderCompatibility } from './model-config.ts'
+import { BUNDLED_PRESET_REGISTRY } from './model-presets.ts'
 import type { PaletteApi } from './remote-compat.ts'
 import { settingsEntry } from '../settings-namespace.ts'
 
@@ -41,7 +42,10 @@ export async function ensureSelectionCompatibility(
   return repaired.repairedModels
 }
 
-/** Ensure a selected model exposes every DSH reasoning level before submitting that level. */
+/**
+ * Ensure a selected model offers reasoning levels before one is submitted: the
+ * levels the registry knows the vendor declares, all seven for anything else.
+ */
 export async function ensureSelectionReasoning(
   api: Pick<PaletteApi, 'settings'>,
   providerId: string,
@@ -55,7 +59,7 @@ export async function ensureSelectionReasoning(
   const effectiveProfiles = providerProfiles(namespace.value)
   const profile = userProfiles[providerId] ?? effectiveProfiles[providerId]
   if (profile === undefined) throw new Error(`Provider ${providerId} is not configurable through llm-pi-ai`)
-  const updated = ensureModelReasoning(providerId, profile, modelId)
+  const updated = ensureModelReasoning(providerId, profile, modelId, BUNDLED_PRESET_REGISTRY.presets)
   if (!updated.changed) return false
   const mutation = await api.settings.mutate({
     ns: namespace.ns,

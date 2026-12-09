@@ -58,11 +58,11 @@ describe('configuration backups', () => {
     expect(skip.providerOps).toEqual([])
     expect(skip.pluginOps).toEqual([])
     const copy = planConfigImport(backup, { ...saved.providers, 'custom-copy': {} }, ['custom'], 'copy')
-    expect(copy.rows).toEqual([{ source: 'custom', target: 'custom-copy-2', action: 'add' }])
+    expect(copy.rows).toEqual([{ source: 'custom', target: 'custom-2', action: 'add' }])
     expect(copy.pluginOps.map(op => op.path)).toEqual([
-      ['requestRetries', 'providers', 'custom-copy-2'], ['freeSync', 'providers', 'custom-copy-2'],
+      ['requestRetries', 'providers', 'custom-2'], ['freeSync', 'providers', 'custom-2'],
     ])
-    expect(copy.providerOps.every(op => op.path[1] === 'custom-copy-2')).toBe(true)
+    expect(copy.providerOps.every(op => op.path[1] === 'custom-2')).toBe(true)
   })
 
   it('merges only incoming top-level fields and creates empty catalog-backed profiles', () => {

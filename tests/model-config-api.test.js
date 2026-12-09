@@ -141,13 +141,14 @@ describe('model configuration credential API', () => {
         url: '/model-palette/api/config/protocols/probe',
       })
       expect(response).toEqual({ status: 200, body: { ok: true, value: { results: [
-        { protocol: 'openai-completions', available: true },
+        { protocol: 'openai-completions', available: true, latencyMs: expect.any(Number) },
         {
           protocol: 'openai-responses',
           available: false,
           httpStatus: 400,
           failure: 'rejected',
           error: 'HTTP 400: model glm-5.3-flash is not supported on /v1/responses; use /v1/chat/completions instead',
+          latencyMs: expect.any(Number),
         },
       ] } } })
       expect(calls).toHaveLength(2)
@@ -211,9 +212,9 @@ describe('model configuration credential API', () => {
 
       expect(response.status).toBe(200)
       expect(response.body.value.results).toEqual([
-        expect.objectContaining({ model: 'responses-only', classification: 'responses-preferred', responses: { protocol: 'openai-responses', available: true } }),
-        expect.objectContaining({ model: 'both', classification: 'both', responses: { protocol: 'openai-responses', available: true }, completions: { protocol: 'openai-completions', available: true } }),
-        expect.objectContaining({ model: 'completions-only', classification: 'completions-only', completions: { protocol: 'openai-completions', available: true } }),
+        expect.objectContaining({ model: 'responses-only', classification: 'responses-preferred', responses: expect.objectContaining({ protocol: 'openai-responses', available: true }) }),
+        expect.objectContaining({ model: 'both', classification: 'both', responses: expect.objectContaining({ protocol: 'openai-responses', available: true }), completions: expect.objectContaining({ protocol: 'openai-completions', available: true }) }),
+        expect.objectContaining({ model: 'completions-only', classification: 'completions-only', completions: expect.objectContaining({ protocol: 'openai-completions', available: true }) }),
         expect.objectContaining({ model: 'neither', classification: 'unsupported' }),
       ])
       expect(calls).toHaveLength(8)
@@ -283,6 +284,7 @@ describe('model configuration credential API', () => {
       })
       expect(response).toEqual({ status: 200, body: { ok: true, value: {
         protocol: 'openai-responses', model: 'reasoner', status: 'invalid', checkedBy: 'request', httpStatus: 401,
+        latencyMs: expect.any(Number),
         message: 'HTTP 401: API key is invalid', credentialTarget: 'runtime', runtimeConfigured: true, credentialSource: 'file',
       } } })
       expect(fetchMock).toHaveBeenCalledTimes(1)
@@ -358,6 +360,7 @@ describe('model configuration credential API', () => {
       }, { url: '/model-palette/api/config/credentials/validate' })
       expect(response.body.value).toEqual({
         protocol: 'openai-completions', model: 'reasoner', status: 'invalid', checkedBy: 'request', httpStatus: 400,
+        latencyMs: expect.any(Number),
         message: 'HTTP 400: API key is invalid', credentialTarget: 'runtime', runtimeConfigured: true,
         credentialSource: 'file', runtimeMatchesDraft: false,
         draft: { status: 'valid', httpStatus: 200, message: 'HTTP 200: minimal model request succeeded' },
@@ -442,6 +445,55 @@ describe('model configuration credential API', () => {
         { provider: 'openai', displayName: 'OpenAI', baseURL: 'https://api.example/v1', credentialRef: 'OPENAI_API_KEY', protocol: 'openai-responses', model: '' },
       ] }, { url: '/model-palette/api/config/credentials/validate-batch' })
       expect(response.body.value.results[0]).toMatchObject({ status: 'valid', model: 'gpt-runtime' })
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+
+  it('probes all three wire protocols including Anthropic Messages with auto /v1/messages path', async () => {
+    const originalFetch = globalThis.fetch
+    const calls = []
+    globalThis.fetch = vi.fn(async (url, init) => {
+      calls.push({ url, init })
+      if (url.endsWith('/v1/messages')) {
+        return new Response(JSON.stringify({ id: 'msg_ok' }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      return new Response(JSON.stringify({ error: { message: 'unsupported' } }), { status: 404, headers: { 'content-type': 'application/json' } })
+    })
+    try {
+      const response = await invoke(createModelConfigApiHandler({ credentials: {
+        resolve: vi.fn(async () => ({ value: 'anth-secret' })),
+      } }), {
+        baseURL: 'https://api.deepseek.com/anthropic',
+        credentialRef: 'DEEPSEEK_API_KEY',
+        model: 'deepseek-flash',
+        protocols: ['openai-responses', 'openai-completions', 'anthropic-messages'],
+      }, { url: '/model-palette/api/config/protocols/probe' })
+
+      expect(response.status).toBe(200)
+      expect(response.body.value.results).toEqual([
+        expect.objectContaining({ protocol: 'openai-responses', available: false, httpStatus: 404 }),
+        expect.objectContaining({ protocol: 'openai-completions', available: false, httpStatus: 404 }),
+        expect.objectContaining({ protocol: 'anthropic-messages', available: true, latencyMs: expect.any(Number) }),
+      ])
+      const anthCall = calls.find(c => c.url.endsWith('/v1/messages'))
+      expect(anthCall?.url).toBe('https://api.deepseek.com/anthropic/v1/messages')
+      expect(anthCall?.init.headers['x-api-key']).toBe('anth-secret')
+
+      const scan = await invoke(createModelConfigApiHandler({ credentials: {
+        resolve: vi.fn(async () => ({ value: 'anth-secret' })),
+      } }), {
+        baseURL: 'https://api.deepseek.com/anthropic',
+        credentialRef: 'DEEPSEEK_API_KEY',
+        models: ['deepseek-flash'],
+        protocols: ['openai-responses', 'openai-completions', 'anthropic-messages'],
+      }, { url: '/model-palette/api/config/protocols/probe' })
+      expect(scan.status).toBe(200)
+      expect(scan.body.value.results[0]).toMatchObject({
+        model: 'deepseek-flash',
+        classification: 'anthropic-only',
+        anthropic: expect.objectContaining({ protocol: 'anthropic-messages', available: true }),
+      })
     } finally {
       globalThis.fetch = originalFetch
     }

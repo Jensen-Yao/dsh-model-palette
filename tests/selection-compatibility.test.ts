@@ -81,6 +81,17 @@ describe('selection compatibility preflight', () => {
     } as never, 'bankofai', 'deepseek-v4-flash')).resolves.toEqual([])
   })
 
+  it('gives a model the levels its vendor documents when the registry knows it', async () => {
+    const view = namespace({ api: 'openai-completions', models: [{ id: 'kimi-k3' }] })
+    const mutate = vi.fn(async (_request: unknown) => ({ result: { ok: true, value: view } }))
+    await expect(ensureSelectionReasoning({ settings: {
+      describe: vi.fn(async () => ({ result: { ok: true, value: { namespaces: [view] } } })),
+      mutate,
+    } } as never, 'bankofai', 'kimi-k3')).resolves.toBe(true)
+    const mutation = mutate.mock.calls[0]?.[0] as unknown as { ops: Array<{ value: { models: Array<{ reasoningEfforts: unknown }> } }> }
+    expect(mutation.ops[0]?.value.models[0]?.reasoningEfforts).toEqual({ low: 'low', high: 'high', max: 'max' })
+  })
+
   it('adds universal reasoning to declared and inherited catalog models', async () => {
     const declared = namespace({ api: 'openai-responses', models: [{ id: 'gpt-custom' }] })
     const mutate = vi.fn(async (_request: unknown) => ({ result: { ok: true, value: declared } }))

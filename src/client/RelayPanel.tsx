@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Icon } from './icons.tsx'
 
 interface RelayPanelProps {
   onOpenConfig: () => void
@@ -76,20 +77,16 @@ export function RelayPanel({ onOpenConfig, t }: RelayPanelProps) {
 
   return (
     <main className="dmp-relay">
-      <section className="dmp-relay-intro">
-        <div>
-          <strong>{t('relay.title')}</strong>
-          <span>{t('relay.intro')}</span>
-        </div>
-        <span className="dmp-relay-status">{t('relay.builtIn')}</span>
-      </section>
+      <div className="dmp-relay-intro">
+        <p>{t('relay.intro')}</p>
+        <em className="dmp-pill is-free">{t('relay.builtIn')}</em>
+      </div>
 
-      <section className="dmp-relay-card dmp-relay-flow">
-        <div className="dmp-relay-card-heading">
-          <span className="dmp-relay-icon" aria-hidden="true">↗</span>
-          <div>
-            <h3>{t('relay.howTitle')}</h3>
-            <p>{t('relay.howDescription')}</p>
+      <section className="dmp-card">
+        <div className="dmp-card-head">
+          <div className="dmp-card-title">
+            <span className="dmp-card-icon" aria-hidden="true"><Icon name="relay" size={16} /></span>
+            <div><h3>{t('relay.howTitle')}</h3><p>{t('relay.howDescription')}</p></div>
           </div>
         </div>
         <div className="dmp-relay-route" aria-label={t('relay.routeAria')}>
@@ -99,71 +96,70 @@ export function RelayPanel({ onOpenConfig, t }: RelayPanelProps) {
           <b aria-hidden="true">→</b>
           <span>{t('relay.routeProvider')}</span>
         </div>
-        <p className="dmp-relay-note">{t('relay.security')}</p>
+        <p className="dmp-note">{t('relay.security')}</p>
       </section>
 
-      <section className="dmp-relay-card">
-        <div className="dmp-relay-card-heading">
-          <span className="dmp-relay-icon" aria-hidden="true">B</span>
-          <div>
-            <h3>{t('relay.baiTitle')}</h3>
-            <p>{t('relay.baiDescription')}</p>
+      <section className="dmp-card">
+        <div className="dmp-card-head">
+          <div className="dmp-card-title">
+            <span className="dmp-card-icon" aria-hidden="true">B</span>
+            <div><h3>{t('relay.baiTitle')}</h3><p>{t('relay.baiDescription')}</p></div>
           </div>
         </div>
-        <dl className="dmp-relay-details">
-          <div><dt>{t('relay.localBaseUrl')}</dt><dd><code>{baiBaseURL}</code><button type="button" onClick={() => void copy('url', baiBaseURL)}>{copied === 'url' ? t('relay.copied') : t('relay.copy')}</button></dd></div>
+        <dl className="dmp-details">
+          <div><dt>{t('relay.localBaseUrl')}</dt><dd><code>{baiBaseURL}</code><button type="button" className="dmp-btn" onClick={() => void copy('url', baiBaseURL)}>{copied === 'url' ? t('relay.copied') : t('relay.copy')}</button></dd></div>
           <div><dt>{t('relay.upstream')}</dt><dd><code>a18ccd091ab831ac3.awsglobalaccelerator.com → api.b.ai</code></dd></div>
           <div><dt>{t('relay.hostHeader')}</dt><dd><code>api.b.ai</code></dd></div>
           <div><dt>{t('relay.allowedPath')}</dt><dd><code>/v1/*</code></dd></div>
         </dl>
-        <div className="dmp-relay-strategies">
-          <strong>{t('relay.strategyTitle')}</strong>
-          <ol>
+        <div className="dmp-card-list">
+          <strong className="dmp-action-label">{t('relay.strategyTitle')}</strong>
+          <ol className="dmp-steps">
             <li><code>aws-global-accelerator</code><span>{t('relay.strategyAccelerator')}</span></li>
             <li><code>aws-global-accelerator-next-address</code><span>{t('relay.strategyNextAddress')}</span></li>
             <li><code>direct-api</code><span>{t('relay.strategyDirect')}</span></li>
           </ol>
         </div>
-        <p className="dmp-relay-note">{t('relay.retryPolicy')}</p>
-        <p className="dmp-relay-note">{t('relay.statusHint')}</p>
-        <div className="dmp-relay-actions">
-          <button type="button" onClick={() => void copy('provider', baiProviderConfig)}>{copied === 'provider' ? t('relay.copied') : t('relay.copyProvider')}</button>
-          <button className="dmp-relay-primary" type="button" onClick={onOpenConfig}>{t('relay.openModelConfig')}</button>
+        <p className="dmp-note">{t('relay.retryPolicy')}</p>
+        <p className="dmp-note">{t('relay.statusHint')}</p>
+        <div className="dmp-card-actions">
+          <button type="button" className="dmp-btn" onClick={() => void copy('provider', baiProviderConfig)}>{copied === 'provider' ? t('relay.copied') : t('relay.copyProvider')}</button>
+          <button type="button" className="dmp-btn is-primary" onClick={onOpenConfig}>{t('relay.openModelConfig')}</button>
         </div>
       </section>
 
-      <section className="dmp-relay-card">
-        <div className="dmp-relay-card-heading">
-          <span className="dmp-relay-icon" aria-hidden="true">⚙</span>
-          <div>
-            <h3>{t('relay.pluginConfigTitle')}</h3>
-            <p>{t('relay.pluginConfigDescription')}</p>
+      <section className="dmp-card">
+        <div className="dmp-card-head">
+          <div className="dmp-card-title">
+            <span className="dmp-card-icon" aria-hidden="true"><Icon name="providers" size={16} /></span>
+            <div><h3>{t('relay.pluginConfigTitle')}</h3><p>{t('relay.pluginConfigDescription')}</p></div>
           </div>
         </div>
-        <pre className="dmp-relay-code"><code>{BAI_RELAY_PLUGIN_CONFIG}</code></pre>
-        <button type="button" className="dmp-relay-copy-code" onClick={() => void copy('plugin', BAI_RELAY_PLUGIN_CONFIG)}>{copied === 'plugin' ? t('relay.copied') : t('relay.copyPluginConfig')}</button>
+        <pre className="dmp-code"><code>{BAI_RELAY_PLUGIN_CONFIG}</code></pre>
+        <div className="dmp-card-actions">
+          <button type="button" className="dmp-btn" onClick={() => void copy('plugin', BAI_RELAY_PLUGIN_CONFIG)}>{copied === 'plugin' ? t('relay.copied') : t('relay.copyPluginConfig')}</button>
+        </div>
       </section>
 
-      <section className="dmp-relay-card dmp-relay-expand">
-        <div className="dmp-relay-card-heading">
-          <span className="dmp-relay-icon" aria-hidden="true">+</span>
-          <div>
-            <h3>{t('relay.extendTitle')}</h3>
-            <p>{t('relay.extendDescription')}</p>
+      <section className="dmp-card">
+        <div className="dmp-card-head">
+          <div className="dmp-card-title">
+            <span className="dmp-card-icon" aria-hidden="true"><Icon name="plus" size={16} /></span>
+            <div><h3>{t('relay.extendTitle')}</h3><p>{t('relay.extendDescription')}</p></div>
           </div>
         </div>
-        <ol>
-          <li>{t('relay.extendStepOne')}</li>
-          <li>{t('relay.extendStepTwo')}</li>
-          <li>{t('relay.extendStepThree')}</li>
+        <ol className="dmp-steps">
+          <li><span>{t('relay.extendStepOne')}</span></li>
+          <li><span>{t('relay.extendStepTwo')}</span></li>
+          <li><span>{t('relay.extendStepThree')}</span></li>
         </ol>
-        <pre className="dmp-relay-code"><code>{GENERIC_RELAY_CONFIG}</code></pre>
-        <p className="dmp-relay-base-example">{t('relay.genericBaseUrl')} <code>{genericBaseURL}</code></p>
-        <div className="dmp-relay-actions">
-          <button type="button" onClick={() => void copy('generic-url', genericBaseURL)}>{copied === 'generic-url' ? t('relay.copied') : t('relay.copyGenericBaseUrl')}</button>
-          <button type="button" onClick={() => void copy('generic', GENERIC_RELAY_CONFIG)}>{copied === 'generic' ? t('relay.copied') : t('relay.copyGenericConfig')}</button>
+        <pre className="dmp-code"><code>{GENERIC_RELAY_CONFIG}</code></pre>
+        <p className="dmp-note">{t('relay.genericBaseUrl')} <code>{genericBaseURL}</code></p>
+        <div className="dmp-card-actions">
+          <button type="button" className="dmp-btn" onClick={() => void copy('generic-url', genericBaseURL)}>{copied === 'generic-url' ? t('relay.copied') : t('relay.copyGenericBaseUrl')}</button>
+          <button type="button" className="dmp-btn" onClick={() => void copy('generic', GENERIC_RELAY_CONFIG)}>{copied === 'generic' ? t('relay.copied') : t('relay.copyGenericConfig')}</button>
         </div>
-        <p className="dmp-relay-warning">{t('relay.extendWarning')}</p>
+        <p className="dmp-note is-warn">{t('relay.extendWarning')}</p>
       </section>
     </main>
   )

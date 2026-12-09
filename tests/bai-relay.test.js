@@ -10,6 +10,8 @@ import {
   createBaiRelayHandler,
   createProviderRelayHandler,
   PROVIDER_RELAY_PATH,
+  registerBaiRelay,
+  registerProviderRelays,
 } from '../src/bai-relay.js'
 
 function responseRecorder() {
@@ -419,5 +421,20 @@ describe('B.AI loopback relay', () => {
       hostHeader: 'api.provider.example',
       allowedPathPrefix: '/../',
     })).toThrow('traversal')
+  })
+
+  it('registers loopback relay routes with anonymous host admission for backend llm-pi-ai requests', () => {
+    const routes = []
+    const ctx = {
+      effect: (fn) => fn(),
+      webServer: { register: (route) => { routes.push(route); return () => {} } },
+    }
+    registerBaiRelay(ctx, {})
+    registerProviderRelays(ctx, {
+      custom: { upstreamHost: 'edge.example.net', hostHeader: 'api.example.com' },
+    })
+    expect(routes).toHaveLength(2)
+    expect(routes[0]).toMatchObject({ kind: 'prefix', path: BAI_RELAY_PATH, auth: 'anonymous' })
+    expect(routes[1]).toMatchObject({ kind: 'prefix', path: `${PROVIDER_RELAY_PATH}/custom`, auth: 'anonymous' })
   })
 })

@@ -10,27 +10,32 @@ interface ConfigApiFailure {
 
 const CONFIG_API_BASE = '/model-palette/api/config'
 
+export type WireProtocol = 'openai-completions' | 'openai-responses' | 'anthropic-messages'
+
 export type ProtocolProbeResult = {
-  protocol: 'openai-completions' | 'openai-responses'
+  protocol: WireProtocol
   available: boolean
   httpStatus?: number
   failure?: 'authentication' | 'blocked' | 'unavailable' | 'rejected' | 'transport'
   error?: string
+  latencyMs?: number
 }
 
 export type ModelProtocolProbeResult = {
   model: string
   responses: ProtocolProbeResult
   completions: ProtocolProbeResult
-  classification: 'responses-preferred' | 'completions-only' | 'both' | 'unsupported'
+  anthropic?: ProtocolProbeResult
+  classification: 'responses-preferred' | 'completions-only' | 'anthropic-only' | 'both' | 'unsupported'
 }
 
 export type ApiKeyValidationResult = {
-  protocol: 'openai-completions' | 'openai-responses' | 'anthropic-messages'
+  protocol: WireProtocol
   model: string
   status: 'valid' | 'invalid' | 'blocked' | 'unavailable' | 'unknown'
   checkedBy: 'request'
   httpStatus?: number
+  latencyMs?: number
   message: string
   credentialTarget: 'runtime' | 'draft'
   runtimeConfigured: boolean
@@ -113,11 +118,12 @@ export async function revealCredential(ref: string): Promise<string> {
   return payload.value.value
 }
 
-/** Test both OpenAI request protocols against one model through the plugin backend. */
+/** Test live wire protocols (Responses, Chat Completions, and optionally Anthropic) against one model. */
 export async function probeProviderProtocols(input: {
   baseURL: string
   credentialRef: string
   model: string
+  protocols?: readonly WireProtocol[]
   apiKey?: string
 }): Promise<ProtocolProbeResult[]> {
   const response = await fetch(`${CONFIG_API_BASE}/protocols/probe`, {
@@ -137,11 +143,12 @@ export async function probeProviderProtocols(input: {
   return payload.value.results
 }
 
-/** Classify every configured model by real Responses and Chat Completions requests. */
+/** Classify every configured model across live wire protocols. */
 export async function probeProviderModelProtocols(input: {
   baseURL: string
   credentialRef: string
   models: string[]
+  protocols?: readonly WireProtocol[]
   apiKey?: string
 }): Promise<ModelProtocolProbeResult[]> {
   const response = await fetch(`${CONFIG_API_BASE}/protocols/probe`, {

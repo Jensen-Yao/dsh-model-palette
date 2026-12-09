@@ -6,48 +6,71 @@
   <p>
     <a href="https://github.com/Jensen-Yao/dsh-model-palette/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
     <a href="https://github.com/Jensen-Yao/dsh-model-palette/releases"><img src="https://img.shields.io/github/v/release/Jensen-Yao/dsh-model-palette?color=D97757" alt="Latest Release" /></a>
-    <a href="https://github.com/Jensen-Yao/dsh-model-palette/releases/tag/v0.21.1"><img src="https://img.shields.io/badge/version-0.21.1-D97757" alt="v0.21.1" /></a>
+    <a href="https://github.com/Jensen-Yao/dsh-model-palette/releases/tag/v0.24.0"><img src="https://img.shields.io/badge/version-0.24.0-D97757" alt="v0.24.0" /></a>
     <a href="https://jensen-yao.github.io/dsh-model-palette/"><img src="https://img.shields.io/badge/项目主页-Claude%20风格-7A8B6F" alt="项目主页" /></a>
     <a href="https://github.com/Jensen-Yao/dsh-model-palette/blob/main/README.md"><img src="https://img.shields.io/badge/English-Doc-0078ff" alt="English Doc" /></a>
   </p>
   <p>
-    <kbd>Alt+M</kbd> 随处呼出 &nbsp;·&nbsp; 免登录免费模型 &nbsp;·&nbsp; Codex 式推理档位 &nbsp;·&nbsp; 供应商配置 &nbsp;·&nbsp; 本地 OpenAI 网关 &nbsp;·&nbsp; OpenRouter 媒体工具
+    <kbd>Alt+M</kbd> 随处呼出 &nbsp;·&nbsp; 跨线路合并模型 &nbsp;·&nbsp; 免登录免费模型 &nbsp;·&nbsp; 滑块式推理档位 &nbsp;·&nbsp; 供应商配置 &nbsp;·&nbsp; 本地 OpenAI 网关 &nbsp;·&nbsp; 图像与视频生成
   </p>
 </div>
 
-**dsh-model-palette** 是 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的一款插件，用全局命令面板取代原生模型选择器。在界面任意位置按下 **Alt+M** 或点击输入框触发器，即可跨所有供应商搜索、筛选、收藏和切换模型——还包括免登录的 Kilo + OpenCode 免费线路。
+**dsh-model-palette** 是 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的一款插件，用全局命令面板取代原生模型选择器。在界面任意位置按下 **Alt+M** 或点击输入区的模型触发器，即可跨所有供应商搜索、筛选、收藏和切换模型——还包括免登录的 Kilo + OpenCode 免费线路。模型、供应商、媒体、中继、快捷方案都收在同一个面板里。
 
 ### 界面截图
 
-| 全部模型（按供应商分组） | 免登录免费模型线路 |
+| 全部模型：跨线路合并、按厂商分组 | 线路菜单：同一个模型换个供应商 |
 | --- | --- |
-| ![全部模型按供应商分组](assets/screenshots/palette-models.png) | ![免登录免费模型线路](assets/screenshots/palette-free-lane.png) |
+| ![全部模型：合并重复、按厂商分组](assets/screenshots/palette-models.png) | ![线路菜单：选择可用线路](assets/screenshots/palette-route-menu.png) |
 
-| Codex 式推理档位 | 供应商与模型配置 |
+| 供应商配置：左栏选供应商，右侧表单即开即见 | 供应商的「模型」页签 |
 | --- | --- |
-| ![Codex 式推理档位控件](assets/screenshots/effort-meter.png) | ![供应商与模型配置](assets/screenshots/palette-config.png) |
+| ![供应商配置：主从布局](assets/screenshots/palette-config.png) | ![供应商的模型页签](assets/screenshots/palette-config-models.png) |
+
+| 免登录免费线路：右上角「更新免费模型」 | 输入区的推理档位浮层 |
+| --- | --- |
+| ![免登录免费线路](assets/screenshots/palette-free-lane.png) | ![输入区的推理档位浮层](assets/screenshots/effort-meter.png) |
+
+| 媒体工具：图像、视频与任务 | 快捷方案 |
+| --- | --- |
+| ![媒体工具](assets/screenshots/palette-media.png) | ![快捷方案](assets/screenshots/palette-quick.png) |
+
+| 深色主题 · 模型 | 深色主题 · 供应商配置 |
+| --- | --- |
+| ![深色主题下的模型页](assets/screenshots/palette-dark.png) | ![深色主题下的供应商配置](assets/screenshots/palette-config-dark.png) |
 
 ---
 
 项目展示页：[jensen-yao.github.io/dsh-model-palette](https://jensen-yao.github.io/dsh-model-palette/)
 
-当前版本：[v0.21.1](https://github.com/Jensen-Yao/dsh-model-palette/releases/tag/v0.21.1)。
+当前版本：[v0.24.0](https://github.com/Jensen-Yao/dsh-model-palette/releases/tag/v0.24.0)。
 
-插件同时桥接 DSH 0.1 原生设置和 DSH 0.2 基于 profile 的 SettingsForms。0.17 新增供应商 JSON 备份、批量导入预览、模型类型筛选、排序与分批显示。内置模型预置现为 790 项。
+插件同时桥接 DSH 0.1 原生设置和 DSH 0.2 基于 profile 的 SettingsForms。内置模型预置现为 696 项经厂商核验的条目（v7）。
+
+### 0.24.0 重做了整个面板
+
+- **五个页签**：模型 / 供应商 / 媒体 / 中继 / 快捷，取代原来挤在左侧栏底部的工具入口。
+- **合并重复**：同一模型在多个供应商的线路合并成一行，右侧显示当前线路和其余可用线路数（如 `Alpha Relay +3`），点开线路菜单还能对比每条线路的上下文与最大输出容量，选定后自动记住。列表按厂商分组并可折叠；模型名自动转成易读形式（`claude-sonnet-5` → Claude Sonnet 5），非对话模型带「图像 / 视频 / 音频 / 向量 / 重排」标签。
+- **从模型直达配置**：选中某个供应商后，列表头部的「配置供应商」直接跳到该供应商的表单，表单出现在右侧首屏，不用再滚动寻找。
+- **供应商配置改为两栏**：左栏为每家供应商展示品牌图标或彩色首字母徽章、`Resp` / `ChatC` / `Ath` 协议徽标、搜索、待配密钥 / 免费同步筛选与实时密钥状态圆点；右栏提供「连接 / 模型 / 高级」三个页签，内置 **OpenAI Responses / Chat Completions / Anthropic Messages** 三协议可视化选择卡片（切换时自动清理不兼容 `compat`）、一键派生同端点协议分支、三协议实时探测与毫秒延迟显示、等宽技术字段以及 `Ctrl+S` 快捷保存。为已有供应商添加第二个密钥时自动编号（如 `deepseek-2` / `DEEPSEEK_2_API_KEY`），内置目录模板可免填地址直接保存，模型编辑弹窗支持输入即搜的预置候选项与全三协议兼容项编辑。
+- **推理档位**：输入区的档位胶囊显示档位文字，点击后在正下方展开带标签与递增柱状指示的滑块式控件，贴近窗口底部时自动翻到上方；只列出模型声明过的档位。
+- **全宿主主题 WCAG AA 对比度适配**：颜色全部由 DSH 的 `--dsw-*` 主题令牌派生，同时适配原生 DSH 明暗主题与 `dsh-claude-style` 皮肤，修复原生皮肤下主按钮白字白底/黑字黑底、边框透明和次要文字过淡等问题。
+- **媒体与快捷方案**：图像生成支持 OpenRouter、Pollinations（免登录）和 Agnes（免费），视频生成与任务查询支持 OpenRouter 和 Agnes；快捷方案页可保存当前搭配，并集中改名、更新、排序和删除。
+- **全尺寸流畅响应**：搜索采用延迟渲染、容量徽标持久并行缓存（700+ 模型下无闪烁卡顿）；宽度不足 760px 时模型页自动切为横向供应商条、配置页支持列表/表单顺滑切换、表单单列、页签精简为图标；弹窗锁定焦点并在关闭后归还。
 
 ### 快捷方案与一键切回
 
-打开「快捷方案」，把当前供应商、模型与推理档位搭配命名为「写代码」「快问」「深度思考」等。最多保存 12 个方案，前三个显示在输入区旁，支持 **Alt+Shift+1/2/3**。可以改名、用当前搭配更新、调整顺序和删除；删除后可撤销，保存同名方案会更新原搭配。方案仅保存在当前浏览器站点，不包含凭据，并会同步到同一站点的其他标签页与输入区。模型暂时不在目录中时，方案仍会保留并显示不可用原因。
+打开「快捷」页签，把当前供应商、模型与推理档位搭配命名为「写代码」「快问」「深度思考」等。最多保存 12 个方案，前三个显示在输入区旁，支持 **Alt+Shift+1/2/3**。可以改名、用当前搭配更新、调整顺序和删除；删除后可撤销，保存同名方案会更新原搭配。方案仅保存在当前浏览器站点，不包含凭据，并会同步到同一站点的其他标签页与输入区。模型暂时不在目录中时，方案仍会保留并显示不可用原因。
 
 输入区的 **↶** 按钮或 **Alt+Shift+M** 可切回当前会话的上一个模型，并恢复当时的推理档位。只调整推理档位不会挤掉上一个模型。切换失败时保留当前模型，锁定和正在切换期间不会重复提交快捷操作。
 
-搜索可直接输入 `gpt5`、全角字符、`免费 推理`、`is:free is:reasoning` 或 `@供应商`；搜索时更精确的匹配排在收藏前面。「重置筛选」会一并清除搜索词、供应商、收藏/最近、类型与排序。关闭未保存的配置页或从侧栏离开时，会先确认是否放弃草稿；配置正在写入时需要等待完成。
+搜索可直接输入 `gpt5`、全角字符、`免费 推理`、`is:free is:reasoning` 或 `@供应商`；搜索时更精确的匹配排在收藏前面。「重置筛选」会一并清除搜索词、供应商、收藏/最近、类型与排序。关闭有未保存修改的配置页或切到其他供应商时，会先确认是否放弃草稿；配置正在写入时需要等待完成。
 
 ### 免登录免费模型与本地网关
 
 原生 **dsh-free-models** 供应商合并 Kilo 免费池与 OpenCode 明确免费的模型。Kilo 只收录其目录自己标记 `isFree` 的行；OpenCode 使用公共池会话 wire。可用性探测使用最小真实请求，但只有明确的 400/404/422 路由拒绝才会移除模型；429、超时或 5xx 都保持可选。免费池上游可能记录提示词，不要通过它发送敏感内容。
 
-目录随每个探测间隔自动重读，供应商侧栏行内提供更新按钮（`POST /model-palette/api/free-models/refresh`）并汇报新增/移除数量。上下文窗口、输出上限、推理档位与显示名会从公共 models.dev 目录补全（缓存 12 小时，更新按钮强制重读），新上架的免费模型带着完整能力参数出现而不是过时的猜测。面板中该线路固定排在当前供应商之下，带本地化名称与 FREE 徽标；免费过滤器和 `免费`/`is:free` 搜索同时覆盖免登录线路与 `:free` 路由。
+面板中该线路固定排在列表最前，带 FREE 徽标。选中它以后，列表头部右上角是「更新免费模型」；点击分两步：先勾选本次查询要过滤的类别（发布超过一年的陈旧模型、不支持推理的模型），查询完成后再逐项确认是否删除上游已下架或明确拒绝的旧模型——不会静默删除。目录随每个探测间隔自动重读；上下文窗口、输出上限、推理档位与显示名会从公共 models.dev 目录补全（缓存 12 小时，更新按钮强制重读）。免费筛选和 `免费`/`is:free` 搜索同时覆盖免登录线路与 `:free` 路由。
 
 本机 OpenAI 兼容网关默认监听 `http://127.0.0.1:4180/v1`，提供 `/models` 以及流式/非流式 `/chat/completions`。它只绑定回环地址；设置 `freeModels.gateway.credentialRef` 后还要求请求携带对应 DSH 凭据的 Bearer token。网关按响应体字节识别 SSE，即使上游把流标成 JSON 也能继续解析。
 
@@ -67,13 +90,13 @@ freeModels:
 
 ### 配置备份与批量导入
 
-打开「模型配置 → 配置备份与批量导入」，勾选已保存的供应商，导出模型参数、重试规则与免费模型同步计划。备份不包含未保存草稿、API Key、请求头和同步日志，凭据引用仍保留为名称。包含用户名、密码、查询参数或片段的 URL 会被移除并列出供检查；目标环境中的凭据需要单独配置。
+在「供应商」页签左栏底部打开「备份与导入」，勾选已保存的供应商，导出模型参数、重试规则与免费模型同步计划。备份不包含未保存草稿、API Key、请求头和同步日志，凭据引用仍保留为名称。包含用户名、密码、查询参数或片段的 URL 会被移除并列出供检查；目标环境中的凭据需要单独配置。
 
 选择最大 2 MiB 的 JSON 文件，预览并勾选要导入的供应商，再选择「跳过同名」（默认）、「合并导入字段」或「创建副本」。合并保留未导入的供应商字段，模型列表以导入内容为准；副本沿用来源凭据名。点击「应用导入」才会写入，设置版本号用于拒绝并发覆盖。供应商设置与插件规则分两次保存；第二次失败时会明确提示供应商已保存，并要求重新读取后检查附加规则。
 
 ### 模型筛选与自动同步
 
-面板可将供应商、搜索、收藏和最近使用筛选与「支持推理」或明确的「`:free` 免费路由」组合使用，并按常用、模型名称或供应商名称排序。结果每批显示 80 行，通过「显示更多」或方向键继续浏览。容量徽标通过 DSH 解析当前显示的模型，不再依赖原生模型目录中缺失的容量字段。弹窗内限制 Tab 焦点，关闭后恢复焦点；输入法组字期间不会选择模型。
+面板可将供应商、搜索、收藏和最近使用筛选与「推理」「免费」或「图像 / 视频」组合使用，并按常用优先、模型名称或供应商名称排序。结果每批显示 100 行，通过「显示更多」或方向键继续浏览。容量徽标（上下文 → 最大输出）通过 DSH 解析当前显示的模型，不依赖原生模型目录中缺失的容量字段；👁 表示模型接受图片输入。弹窗内限制 Tab 焦点，关闭后恢复焦点；输入法组字期间不会选择模型。
 
 免费同步在上游返回空兼容目录时保留现有模型，获取目录后复查线路设置，并在插件卸载时取消请求。`intervalHours: 0` 关闭周期同步，仍保留启动和手动同步。SettingsForms 条目改名后可依据唯一的可编辑字段识别；存在多个候选时会列出条目 ID 并拒绝写入。
 
@@ -84,40 +107,61 @@ freeModels:
 <td width="50%">
 
 ### 🎯 全局命令面板
-- 任意位置可用 **<kbd>Alt+M</kbd>** 快捷键唤起
-- 对话框渲染在文档层，不依赖输入区内部布局
-- 统一的模糊搜索：模型名、模型 ID、供应商名、供应商 ID 一次搜索搞定
+- 任意位置可用 **<kbd>Alt+M</kbd>** 唤起，<kbd>Esc</kbd> 关闭
+- 五个页签：模型 / 供应商 / 媒体 / 中继 / 快捷
+- 统一的模糊搜索：模型名、模型 ID、供应商名一次搜索搞定，`@供应商` 限定线路
 - 方向键导航 + 回车选择
 
 </td>
 <td width="50%">
 
-### 🏷️ 供应商筛选栏
-- 侧边栏列出所有供应商及实时模型数量
-- 点击任意供应商筛选；点击「全部供应商」重置
-- 当前供应商自动置顶高亮
-- 供应商目录加载失败有可见提示
+### 🧭 合并重复与线路选择
+- 同一模型的多个供应商线路合并成一行，可随时关掉「合并重复」逐条查看
+- 行右侧是当前线路和其余线路数，点开菜单即可换线路并记住选择
+- 按厂商分组，组可折叠
+- 模型名转成易读形式，别名行尾部保留原始 ID
 
 </td>
 </tr>
 <tr>
 <td width="50%">
 
-### ⭐ 收藏与最近使用
-- 为任意模型点亮星标加入收藏
-- 最近使用过的模型优先排序
-- 当前模型始终置顶
-- 侧栏提供「仅看收藏」和「最近使用」快捷筛选
-- 收藏与最近记录保存在 `localStorage`，跨会话持久化
+### 🏷️ 供应商栏
+- 全部模型 / 免费模型 / 收藏 / 最近，其下是已配置供应商与实时模型数量
+- 免登录线路置顶，带 FREE 徽标
+- 宽度 180–460px 可拖拽并记住，双击分隔条复位
+- 供应商目录加载失败有可见提示
 
 </td>
 <td width="50%">
 
-### 🧠 全模型推理档位选择器
-- 底部始终提供 `off`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max`
-- 模型尚未声明档位时，第一次选择会先实时写入 `reasoningEfforts` 再切换
-- 可以逐模型编辑档位与供应商 wire value，也可以一键为当前线路全部已声明模型启用
+### ⭐ 收藏与最近使用
+- 为任意模型点亮星标加入收藏
+- 最近使用过的模型优先排序
+- 当前模型始终置顶并标记「当前」
+- 供应商栏提供「收藏」「最近」快捷入口
+- 收藏与最近记录保存在 `localStorage`，跨会话持久化
+
+</td>
+</tr>
+<tr>
+<td width="50%">
+
+### 🧠 推理档位
+- 输入区的档位胶囊显示当前档位，点开是滑块式控件，方向键逐档移动
+- 只列出模型声明的档位；没有声明档位的模型不显示控件
+- 模型尚未声明档位时，可以在配置里逐模型编辑档位与供应商 wire value，或一键为当前线路全部已声明模型启用
 - 自动适配 OpenAI、OpenRouter、DeepSeek、Qwen、GLM/Z.AI、Together，并保留手工修正入口
+
+</td>
+<td width="50%">
+
+### ⚡ 快捷方案
+- 把供应商、模型与推理档位存成一键切换的方案
+- 前三个方案显示在输入区旁，支持 <kbd>Alt+Shift+1/2/3</kbd>
+- 改名、用当前搭配更新、排序、删除（可撤销）
+- <kbd>Alt+Shift+M</kbd> 切回上一个模型
+- 只保存在当前浏览器，不含凭据
 
 </td>
 </tr>
@@ -125,37 +169,29 @@ freeModels:
 <td width="50%">
 
 ### ⚙️ 供应商与模型配置
-直接在界面中新增、编辑或删除供应商：
-- **可视化供应商目录**：已配置线路先按端点归组，协议拆分线路合并在同一组下，卡片带品牌图标、模型数、友好协议徽标，并可筛选待配密钥或免费同步
-- **模板快速新建**：自定义（OpenAI Compatible / Responses / Anthropic）、OAuth 订阅、API 密钥三类模板，点击即预填端点、协议与凭据引用
-- 配置 **供应商 ID**、**显示名称**、**Base URL** 与 **协议类型**（`openai-completions`、`openai-responses`、`anthropic-messages`）
-- 新建 OpenAI 兼容供应商时默认优先使用 `openai-responses`
-- 对显式模型、DSH 实时目录模型和 `modelOverrides` 发送真实 Responses / Chat Completions 请求分类，并可确认后把仅支持 Chat Completions 的模型自动切分到 `provider-completions` 分支
-- 只修改供应商字段时继续保留目录与 `modelOverrides`；编辑模型或切分协议时，安全物化完整目录并补齐容量与输入类型
-- 设置 **凭据引用** 与 **API key**（默认掩码显示）
-- 一键检查全部运行时 API key，并从结果直接跳到有问题的供应商修改
-- 通过 `llm.discoverModels` **测试连接**，探测到的模型会立即加入草稿，并自动补齐实时元数据与精确匹配预置
-- OpenRouter 线路提供 **检查免费模型** 与 **免费线路自动同步**：启动与按间隔自动把线路替换为实时 `:free` 目录（仅免费模型），保留手工容量/兼容字段，可一键“立即同步”
-- 可复制已有供应商，自动生成独立的凭据引用草稿，避免覆盖原线路
-- 可筛选长模型列表、复制模型参数，并在保存前拒绝重复模型 ID
+两栏布局：左边选供应商，右边直接编辑：
+- **左栏列表**：搜索与重新读取、全部 / 待配密钥 / 免费同步筛选、密钥状态圆点；从模型页的「配置供应商」可直接跳到对应表单
+- **连接**：供应商 ID、显示名称、Base URL、协议类型（`openai-completions`、`openai-responses`、`anthropic-messages`）、默认输入、凭据引用与 API key（默认掩码）；新建 OpenAI 兼容供应商默认优先 `openai-responses`
+- **检查与操作**：检查连接（`llm.discoverModels`，探测到的模型立即加入草稿并补齐元数据）、验证密钥、协议探测 / 全量扫描 / 应用推荐，确认后可把仅支持 Chat Completions 的模型切分到 `provider-completions` 分支
+- **模型**：搜索、读取模型列表、新增模型、批量操作；每行显示上下文 → 最大输出、输入类型与推理声明
+- **高级**：方言兼容修复（缺失的 `thinkingFormat` / `reasoning_content` 一键修复）、按供应商和按模型的瞬态请求重试、OpenRouter 免费线路自动同步
+- **模板库**：自定义（OpenAI Compatible / Responses / Anthropic）、OAuth 订阅与内置 API 密钥模板（同步至 pi-ai 1.6.1），点击即预填端点、协议与凭据引用；为已有供应商追加第二个密钥时自动生成编号 ID、名称与独立凭据引用（`provider-2` / `PROVIDER_2_API_KEY`）
+- **备份与导入**：导出 JSON，批量导入支持跳过 / 合并 / 创建副本
+- **检查全部密钥**：依次测试每个运行时凭据，并从结果直接打开有问题的供应商
+- 可复制已有供应商，自动生成独立的凭据引用；保存前拒绝重复模型 ID
 - 已知需要该字段的 DeepSeek 方言模型会在切换前自动补齐历史回传兼容项
-- 配置页会列出这类模型缺失的 `thinkingFormat` / `reasoning_content` 设置，并支持一键修复应用
-- 可按供应商设置瞬态请求重试次数，并按模型覆盖；B.AI 与 BankOfAI 常见线路 ID 默认预置 50 次
-- 未选中的线路继续使用 DSH 原有恢复策略；401、余额不足、参数错误、模型不存在与上下文超限不会重试
-- 明确的 Cloudflare/WAF 403 最终仍失败时显示网关拦截，不再误报 key 无效
-- 侧栏提供独立的「中继配置」页：说明内置 B.AI 中继、复制当前端口的 Base URL 与配置模板，并支持为其他供应商声明固定目标中继
-- 切换供应商、重新读取或离开页面前会提示未保存修改
+- 明确的 Cloudflare/WAF 403 用尽重试后显示网关拦截，不再误报 key 无效
+- 「中继」页签：说明内置 B.AI 中继、复制当前端口的 Base URL 与配置模板，并支持为其他供应商声明固定目标中继
 - 安全设计：已存的 key 仅在直连 `127.0.0.1` / `localhost` 时可查看
 
 </td>
 <td width="50%">
 
 ### 📦 模型预置
-- **790 项内置预置**（v5）：覆盖 pi-ai 内置目录，以及豆包、混元、Cohere、Perplexity 和 Agnes 等厂商权威条目
+- **696 项内置预置**（v7）：整合 pi-ai 1.6.1 内置目录、OpenRouter 实时目录、models.dev 与经厂商核验的推理档位表，以及豆包、混元、Cohere、Perplexity 和 Agnes 等条目
 - **在线刷新**：从 GitHub 拉取最新预置数据
-- **自动补全**：为精确匹配的模型自动填充缺失参数
-- **搜索式选择**：预置以输入 + datalist 呈现，支持按名称过滤，不再渲染数百项下拉
-- 预置卡片内联显示上下文、最大输出与推理档位数
+- **自动补全与实时检索**：支持规范化别名（自动剥离 `:free`/`:batch`/`:tee` 等变体后缀），自动填充缺失的容量、输入模态（统一 `text` 在前）与按协议区分的推理档位，且不对第三方中继强制写入 `supportsStrictMode`；模型编辑弹窗内支持输入关键字即时点选预置
+- 读取模型列表、导入 OpenRouter 免费模型时同步补齐容量、输入类型与推理档位
 - 供应商默认输入与单模型输入均可选继承、纯文本、文本 + 图片或仅图片
 - 绝不猜测未知别名，只应用经过核验的数据
 
@@ -164,12 +200,12 @@ freeModels:
 <tr>
 <td width="50%">
 
-### 🖼️ OpenRouter 媒体工具（可选）
-- **图像生成** — 选模型、写提示词、直接生成
-- **视频生成** — 提交异步任务，支持时长控制
+### 🖼️ 媒体工具（可选）
+- **图像生成** — OpenRouter、Pollinations（免登录）、Agnes（免费）
+- **视频生成** — OpenRouter 与 Agnes，提交异步任务，支持时长控制
 - **任务管理** — 查询状态、下载完成的视频
 - 所有操作直接执行，不向会话发送提示词
-- **默认阻止付费生成**，可通过配置放开
+- **默认阻止付费生成**，可通过配置或逐次确认放开
 
 </td>
 <td width="50%">
@@ -190,36 +226,63 @@ freeModels:
 ### 安装
 
 ```sh
-dsh plugin --profile web add github:Jensen-Yao/dsh-model-palette#v0.12.0
+dsh plugin --profile web add github:Jensen-Yao/dsh-model-palette#v0.24.0
 ```
 
 重启 `dsh web`，然后按下 **<kbd>Alt+M</kbd>**，或点击输入区里的模型触发器。
 
-### 启用 OpenRouter 媒体工具（可选）
+### 媒体工具（可选）
 
-媒体工具**默认启用、零配置**：直接复用 DSH 凭据库里已保存的 `OPENROUTER_API_KEY`（与你 OpenRouter 聊天线路同一把 key），产物写入 `~/.dsh/media-output`。优先使用免费端点；付费生成默认关闭，面板内逐次勾选确认后才执行，也可在配置中放行。
+打开「媒体」页签即可使用，三个来源各有开关：
 
-如需关闭或自定义，在配置文件中加入补丁（所有字段均可选）：
+- **OpenRouter**：复用 DSH 凭据库里已保存的 `OPENROUTER_API_KEY`，图像与视频目录带实时价格。付费生成默认关闭，面板内逐次勾选确认后才执行，也可在配置中放行。
+- **Pollinations**：免登录的免费图像生成，可调宽高，无需任何凭据。
+- **Agnes**：使用本地凭据 `AGNES_API_KEY`，提供免费的 flash 图像与 720P flash 视频管线；未配置该凭据时，选择这一来源会提示缺少凭据。
+
+产物默认写入 `~/.dsh/media-output`。如需关闭或自定义，在配置文件中加入补丁（所有字段均可选）：
 
 ```yaml
 # cordis.patch.yml 或你的 profile 补丁文件
 - id: dsh-model-palette
   config:
     openrouterMedia:
-      enabled: false                # 设为 false 关闭媒体工具
+      enabled: false                # 设为 false 关闭 OpenRouter 媒体工具
       credentialRef: OPENROUTER_API_KEY   # 任意 DSH 凭据引用
       outputDir: 'D:\AI\openrouter\outputs'
       allowPaidImages: false
       allowPaidVideos: false
       preferredImageModels: []
       preferredVideoModels: []
+      pollinations:
+        enabled: true
+        baseURL: https://image.pollinations.ai
+      agnes:
+        enabled: true
+        credentialRef: AGNES_API_KEY
 ```
 
-密钥缺失时会明确提示 `Credential OPENROUTER_API_KEY is not configured in DSH`——像其他供应商一样在配置页填好即可。
+OpenRouter 密钥缺失时会明确提示 `Credential OPENROUTER_API_KEY is not configured in DSH`——像其他供应商一样在配置页填好即可。
+
+注册的 Agent 工具：
+
+| 工具 | 说明 |
+|------|------|
+| `openrouter_media_models` | 浏览 OpenRouter 实时图像 / 视频模型与价格 |
+| `openrouter_generate_image` | 通过 OpenRouter 生成图像 |
+| `openrouter_generate_video` | 提交异步视频生成任务 |
+| `openrouter_video_status` | 查询视频任务状态 |
+| `openrouter_download_video` | 下载已完成的视频到配置的输出目录 |
+| `pollinations_media_models` | 列出 Pollinations 免费图像模型 |
+| `pollinations_generate_image` | 通过 Pollinations 生成图像 |
+| `agnes_media_models` | 列出 Agnes 免费图像 / 视频模型 |
+| `agnes_generate_image` | 通过 Agnes 生成图像 |
+| `agnes_generate_video` | 提交 Agnes 异步视频生成任务 |
+| `agnes_video_status` | 查询 Agnes 视频任务状态 |
+| `agnes_video_download` | 下载已完成的 Agnes 视频 |
 
 ### B.AI 无 VPN 连接修复
 
-如果本机访问 `https://api.b.ai/v1/models` 超时，但 key 本身确认有效，通常是当前网络对 `api.b.ai` 的 DNS 或 TLS 路由不可达。插件内置了仅限本机回环访问的 B.AI 中继：它把 DSH 的 `/v1/*` 请求转发到 B.AI 的可达入口，并使用 `api.b.ai` 的 Host 与证书名称完成校验；不需要 VPN，也不会把 key 写入插件配置。这里的“策略切换”始终发生在 B.AI 内部：请求的 provider、模型、API key 和请求路径都不变，只更换连接主机、DNS 地址或直连方式。中继每次尝试都会新建 HTTPS 连接，会动态读取并轮换 DNS 地址，对可重放请求体自动尝试下一条 B.AI 策略。按 `Alt+M` 后打开侧栏「中继配置」，可以直接复制适配当前 DSH 端口的 `127.0.0.1` Base URL 与 provider 模板。
+如果本机访问 `https://api.b.ai/v1/models` 超时，但 key 本身确认有效，通常是当前网络对 `api.b.ai` 的 DNS 或 TLS 路由不可达。插件内置了仅限本机回环访问的 B.AI 中继：它把 DSH 的 `/v1/*` 请求转发到 B.AI 的可达入口，并使用 `api.b.ai` 的 Host 与证书名称完成校验；不需要 VPN，也不会把 key 写入插件配置。这里的“策略切换”始终发生在 B.AI 内部：请求的 provider、模型、API key 和请求路径都不变，只更换连接主机、DNS 地址或直连方式。中继每次尝试都会新建 HTTPS 连接，会动态读取并轮换 DNS 地址，对可重放请求体自动尝试下一条 B.AI 策略。按 `Alt+M` 后打开「中继」页签，可以直接复制适配当前 DSH 端口的 `127.0.0.1` Base URL 与 provider 模板。
 
 把对应 B.AI provider 的 `baseURL` 改为下面的值，然后重启 `dsh web`：
 
@@ -294,17 +357,7 @@ llm-pi-ai:
         retryBodyLimitBytes: 16777216
 ```
 
-重启 `dsh web` 后，把对应 provider 的 Base URL 改为 `http://127.0.0.1:3080/model-palette/api/relay/example-provider/v1`。如果 DSH 不是运行在 `3080` 端口，以「中继配置」页显示的当前回环地址为准。只应配置经过核验、确实连接到同一供应商 API 的替代入口；不要把未知网站、密钥或动态 URL 写入中继配置。
-
-注册的五个 Agent 工具：
-
-| 工具 | 说明 |
-|------|------|
-| `openrouter_media_models` | 浏览 OpenRouter 实时图像 / 视频模型与价格 |
-| `openrouter_generate_image` | 通过 OpenRouter 生成图像 |
-| `openrouter_generate_video` | 提交异步视频生成任务 |
-| `openrouter_video_status` | 查询视频任务状态 |
-| `openrouter_download_video` | 下载已完成的视频到配置的输出目录 |
+重启 `dsh web` 后，把对应 provider 的 Base URL 改为 `http://127.0.0.1:3080/model-palette/api/relay/example-provider/v1`。如果 DSH 不是运行在 `3080` 端口，以「中继」页签显示的当前回环地址为准。只应配置经过核验、确实连接到同一供应商 API 的替代入口；不要把未知网站、密钥或动态 URL 写入中继配置。
 
 ## 🎮 使用面板
 
@@ -312,48 +365,46 @@ llm-pi-ai:
 
 | 操作 | 方式 |
 |------|------|
-| 打开面板 | 按 **<kbd>Alt+M</kbd>** 或点击 ⌘ 模型触发器 |
+| 打开面板 | 按 **<kbd>Alt+M</kbd>** 或点击输入区的模型触发器 |
 | 关闭面板 | 按 **<kbd>Esc</kbd>** 或点击对话框外部 |
-| 搜索 | 在搜索框输入——匹配模型名、模型 ID、供应商名、供应商 ID 与描述 |
-| 导航 | **<kbd>↑</kbd>** / **<kbd>↓</kbd>** 方向键 |
-| 选择 | 高亮行按 **<kbd>Enter</kbd>** |
-| 供应商筛选 | 点击左侧栏中的供应商 |
-| 仅看收藏 | 点击左侧栏「仅看收藏」 |
-| 查看最近模型 | 点击左侧栏「最近使用」 |
-| 收藏 / 取消收藏 | 点击模型行的 ★ 星标 |
-| 切换推理档位 | 使用底部下拉框；缺失的模型声明会实时补齐 |
+| 搜索 | 匹配模型名、模型 ID、供应商名与描述；`@供应商` 限定线路 |
+| 导航与选择 | **<kbd>↑</kbd>** / **<kbd>↓</kbd>** 移动，**<kbd>Enter</kbd>** 选中 |
+| 按类型筛选 | 工具栏的 全部 / 推理 / 免费 / 图像·视频 |
+| 排序 | 常用优先 / 模型名称 / 供应商名称 |
+| 合并或拆开重复线路 | 工具栏的「合并重复」 |
+| 换线路 | 点击行右侧的线路名，在菜单里选择供应商 |
+| 限定供应商 | 点击供应商栏中的供应商 |
+| 收藏与最近 | 供应商栏的「收藏」「最近」；悬停行时点 ★ 收藏 |
+| 调推理档位 | 输入区的档位胶囊，或面板底部的档位条 |
+| 修改供应商配置 | 选中供应商后点击列表头部的「配置供应商」 |
+| 更新免费模型 | 选中免费线路或免费供应商后，点击列表头部右上角的「更新免费模型」 |
 
-### 配置面板
+### 供应商配置
 
-按 **<kbd>Alt+M</kbd>**，在左侧栏选择「模型配置」，即可：
+按 **<kbd>Alt+M</kbd>**，切到顶部的「供应商」页签。左栏是已配置供应商，右栏是所选供应商的配置——点谁就立刻显示谁的表单：
 
-1. **选择或新建供应商** — 从下拉框选择，或点击「新增供应商」
-2. **复制已有供应商（可选）** — 从可用线路生成新草稿，凭据引用自动分离
-3. **配置端点** — 设置 Base URL、协议类型与凭据引用
+1. **找供应商** — 左栏搜索（搜索框右端的 ↻ 可随时从 DSH 重新读取），或按「待配密钥」「免费同步」筛选；每行右侧的圆点表示密钥状态，开启免费同步的线路带「免费同步」徽标
+2. **新建供应商** — 左栏底部「新增供应商」，从模板库选择自定义（OpenAI Compatible / Responses / Anthropic）、OAuth 订阅或 API 密钥模板
+3. **配置端点** — 「连接」页签里设置显示名称、供应商 ID、Base URL、协议类型与凭据引用
 4. **管理 API key** — 输入新 key 或读取已存 key（仅回环）
-5. **检查连接** — 点击「检查连接」探测模型，并立即填入接口返回或预置提供的上下文、最大输出、输入与推理信息
-6. **选择 OpenRouter 免费模型** — 扫描当前可用 `:free` 目录，搜索并查看容量后，只导入手工勾选的模型
-7. **验证 API key** — 使用所选模型和协议发送最小请求，并区分 DSH 当前运行时凭据与输入框中不同的待保存 key
-8. **一键检查全部 API key** — 依次测试每个运行时凭据，并从结果直接打开失败供应商
-9. **检测单个模型协议** — 使用一个模型分别测试 `/chat/completions` 与 `/responses`，显示真实可用结果
-10. **检查全部模型协议** — 对显式模型、DSH 实时目录和 `modelOverrides` 一起分类；模型很多时自动分批，确认前不会修改配置
-11. **切分 Re/CC 协议** — 原供应商保留 Responses 可用模型，新建 `-completions` 分支并只放入仅支持 Chat Completions 的模型；写入前会解析容量与文本/图片输入
-12. **配置供应商重试** — 保持 DSH 原策略，或为当前线路设置精确的瞬态失败重试次数
-13. **按模型覆盖重试** — 可继承、明确禁用，或为单个模型设置独立次数
-14. **配置模型** — 筛选长列表、复制参数，设置上下文窗口、最大输出、输入模态与推理 wire value
-15. **启用全档推理** — 为单模型或当前线路全部已声明模型补齐七个 DSH 推理档位
-16. **应用预置** — 从 44 项注册表自动补全或手动选择，连同文本/视觉输入和已知推理档位一起适配
-17. **修复已知方言兼容项** — DeepSeek 兼容端点缺少历史 `reasoning_content` 回传配置时，点击「修复并应用」；正常切换模型时插件也会自动预检
-18. **保存** — 重复模型 ID 会被拒绝，未保存修改会明确显示
-19. **删除供应商** — 二次确认后删除配置；关联 credential 会保留，不会误删密钥
+5. **检查连接** — 探测模型，并立即填入接口返回或预置提供的上下文、最大输出、输入与推理信息
+6. **验证 API key** — 使用所选模型和协议发送最小请求，并区分 DSH 当前运行时凭据与输入框中不同的待保存 key
+7. **检测协议** — 用一个模型分别测试 `/chat/completions` 与 `/responses`；「全量扫描」对显式模型、DSH 实时目录和 `modelOverrides` 一起分类，模型很多时自动分批，确认前不会修改配置
+8. **应用推荐（切分 Re/CC 协议）** — 原供应商保留 Responses 可用模型，新建 `-completions` 分支并只放入仅支持 Chat Completions 的模型；写入前会解析容量与文本/图片输入
+9. **管理模型** — 「模型」页签里搜索、读取模型列表、新增模型或批量操作；点任一模型在弹窗中设置上下文窗口、最大输出、输入模态与推理 wire value
+10. **启用推理档位** — 为单模型或当前线路全部已声明模型补齐档位
+11. **选择 OpenRouter 免费模型** — 扫描当前可用 `:free` 目录，搜索并查看容量后，只导入手工勾选的模型
+12. **高级设置** — 「高级」页签里修复已知方言兼容项（缺失的 `reasoning_content` 回传配置一键修复；正常切换模型时插件也会自动预检）、配置供应商重试与按模型覆盖、开关免费线路自动同步
+13. **保存** — 右上角「保存」；重复模型 ID 会被拒绝，有未保存修改时出现「放弃更改」
+14. **删除供应商** — 二次确认后删除配置；关联 credential 会保留，不会误删密钥
 
-API key 验证会明确区分“可用”“无效”“被供应商或网关拒绝”“暂不可用”“未配置”和“无法判断”。插件不会把公开 `/models` 成功当成 key 可用于对话的证明，而是使用与 DSH 对话一致的最小流式请求；“一键检查全部 API key”会依次测试运行时凭据以降低限流压力，并显示供应商、credential ref、来源、协议、模型与诊断。DSH 当前运行时凭据与输入框中不同的待保存 key 会分开验证，且 key 始终只在插件后端使用。每次请求可能产生少量费用。
+API key 验证会明确区分“可用”“无效”“被供应商或网关拒绝”“暂不可用”“未配置”和“无法判断”。插件不会把公开 `/models` 成功当成 key 可用于对话的证明，而是使用与 DSH 对话一致的最小流式请求；「检查全部密钥」会依次测试运行时凭据以降低限流压力，并显示供应商、credential ref、来源、协议、模型与诊断。DSH 当前运行时凭据与输入框中不同的待保存 key 会分开验证，且 key 始终只在插件后端使用。每次请求可能产生少量费用。
 
 选择性重试规则保存在插件自己的 `dsh-model-palette` settings 命名空间并实时生效。供应商规则只接管该线路，精确模型覆盖优先于供应商规则。B.AI / BankOfAI 常见 ID（`b.ai`、`bai`、`bailsb`、`baiwhr`、`bankofai`）默认预置 50 次。`N` 表示第一次失败后的重试次数，因此 `50` 最多可能产生 `51` 次可计费请求。只有网络错误、超时、限流、服务器错误、空响应和明确的 Cloudflare/WAF 403 会重试；无效凭据、余额或配额耗尽、请求参数错误、模型不存在和上下文超限会直接结束。模型覆盖设为 `0` 时会明确禁止该模型恢复；没有插件规则的线路继续走 DSH 原有恢复链路。这套供应商/模型重试与中继自身的传输恢复是两层机制：中继先处理建立连接阶段的 socket 错误，DSH 收到请求失败后才使用这里的规则。
 
 明确的 Cloudflare/WAF 403 用尽重试次数后，会把错误改标为“供应商网关拦截”，避免 DSH 因上游将 403 归类为 `AUTH` 而显示 `API key is invalid`。重试不能绕过永久 WAF 规则；请求内容、体积、频率、账户策略或网关本身仍可能需要调整。
 
-推理档位是模型能力声明，不等于协议选择。新建 OpenAI 兼容线路默认使用 `openai-responses`，但最终仍以真实端点检查为准。「检查全部模型协议」会对显式模型以及从 DSH 实时目录继承的模型发送受限请求，`modelOverrides` 里的定制也会合并参与；Responses 成功的模型留在主线路，即使两个协议都成功也优先 Responses；只有 Responses 失败且 Chat Completions 成功的模型，才会在预览和二次确认后移动到自动生成且不会覆盖同名供应商的 `provider-completions` 分支。目录线路切分前，插件会从正在运行的适配器解析上下文容量、已配置输出上限和文本/图片输入，并补齐精确预置；解析失败时会取消切分，而不是写入不准确的分支。只修改供应商字段时仍保留紧凑目录和 `modelOverrides`；编辑模型或切分时才物化完整列表。两个协议都失败的模型不会自动移动。切分会保留 Base URL、credential ref、上下文、最大输出、输入、推理声明、协议有效的兼容参数以及供应商/模型重试规则。
+推理档位是模型能力声明，不等于协议选择。新建 OpenAI 兼容线路默认使用 `openai-responses`，但最终仍以真实端点检查为准。「全量扫描」会对显式模型以及从 DSH 实时目录继承的模型发送受限请求，`modelOverrides` 里的定制也会合并参与；Responses 成功的模型留在主线路，即使两个协议都成功也优先 Responses；只有 Responses 失败且 Chat Completions 成功的模型，才会在预览和二次确认后移动到自动生成且不会覆盖同名供应商的 `provider-completions` 分支。目录线路切分前，插件会从正在运行的适配器解析上下文容量、已配置输出上限和文本/图片输入，并补齐精确预置；解析失败时会取消切分，而不是写入不准确的分支。只修改供应商字段时仍保留紧凑目录和 `modelOverrides`；编辑模型或切分时才物化完整列表。两个协议都失败的模型不会自动移动。切分会保留 Base URL、credential ref、上下文、最大输出、输入、推理声明、协议有效的兼容参数以及供应商/模型重试规则。
 
 OpenRouter 免费模型检查使用公开 `/api/v1/models` 目录，只接收带明确 `:free` 标识、输出文本且至少支持一种 DSH 输入（`text` 或 `image`）的模型。检查不需要 API key，也不会直接修改供应商配置。选择器默认全部不勾选，支持搜索、手工勾选，并展示上下文、最大输出和输入类型；只有勾选的条目才会导入。导入只补全缺失元数据和能力预置，不覆盖手工字段，也不删除未选中的本地模型。
 
@@ -361,13 +412,12 @@ OpenRouter 免费模型检查使用公开 `/api/v1/models` 目录，只接收带
 
 ### 媒体工具面板
 
-按 **<kbd>Alt+M</kbd>**，在左侧栏选择「媒体工具」，即可：
+按 **<kbd>Alt+M</kbd>**，切到顶部的「媒体」页签：
 
-1. 面板自动加载 OpenRouter 实时图像 / 视频目录
-2. 标记为**免费**的模型可正常使用
-3. 未被价格接口识别为**免费**的模型，每次提交前需勾选可能扣费确认
-4. 图像生成同步执行，保存到输出目录
-5. 视频生成提交异步任务——完成后查询状态并下载
+1. 「生成图像」卡片选择来源（OpenRouter / Pollinations 免登录 / Agnes 免费）与模型，填写提示词后直接生成，保存到输出目录
+2. 「生成视频」卡片选择来源与模型，可填时长，提交异步任务
+3. 「视频任务」卡片按来源查询状态，完成后下载到配置的输出目录
+4. OpenRouter 下标记为**免费**的模型可正常使用；未被价格接口识别为**免费**的模型，每次提交前需勾选可能扣费确认
 
 ## 🛠️ 开发
 
@@ -387,43 +437,75 @@ pnpm build
 
 # 仅测试
 pnpm test
+
+# 浏览器冒烟夹具：http://127.0.0.1:4178/tests/browser/index.html
+pnpm preview:smoke
 ```
 
 仓库已提交预构建的 `lib/` 文件，GitHub 安装无需构建脚本。
 
-运行 `pnpm preview:smoke` 后，打开 `http://127.0.0.1:4178/tests/browser/index.html` 可验证完整面板。该页面使用改名的内存设置条目和本地模型目录，不读取凭据或调用真实模型；可使用 `tests/browser/sample-backup.json` 检查导入预览与冲突处理。
+冒烟夹具用虚构的内存数据渲染完整面板（三家虚构中继、一条 OpenRouter 免费线路和一个自定义供应商），不读取凭据，也不调用真实模型；`tests/browser/sample-backup.json` 用于检查导入预览与冲突处理。URL 参数：
+
+| 参数 | 作用 |
+|------|------|
+| `?built=1` | 按宿主的方式通过 `window.__ModuleLoader__` 加载 `lib/client.js`，验证实际发布的构建产物（需先 `pnpm build`） |
+| `?view=models` `config` `media` `relay` `quick` | 打开面板并直接切到该页签 |
+| `?theme=dark` | 切换到深色主题令牌 |
+| `?skin=stock` | 使用原生 DSH 明暗主题令牌（替代 `dsh-claude-style` 皮肤） |
+| `?lang=en` | 使用英文字典 |
+| `?shot=1` | 隐藏夹具自带的控制条，用于文档截图 |
 
 ### 项目结构
 
 ```
 dsh-model-palette/
 ├── src/
-│   ├── client/              # 前端 React 组件
-│   │   ├── index.tsx        # 客户端入口与插槽注册
-│   │   ├── ModelPalette.tsx  # 主面板组件
-│   │   ├── ConfigPanel.tsx   # 供应商与模型配置界面
-│   │   ├── MediaPanel.tsx    # OpenRouter 媒体工具界面
-│   │   ├── model.ts          # 搜索、排序、收藏逻辑
-│   │   ├── model-config.ts   # 配置数据工具函数
+│   ├── client/                  # 前端 React 组件
+│   │   ├── index.tsx            # 客户端入口与插槽注册
+│   │   ├── ModelPalette.tsx     # 面板外壳与模型列表
+│   │   ├── ConfigPanel.tsx      # 供应商与模型配置（两栏）
+│   │   ├── MediaPanel.tsx       # 媒体工具界面
+│   │   ├── RelayPanel.tsx       # 中继配置界面
+│   │   ├── QuickProfilesPanel.tsx # 快捷方案界面
+│   │   ├── ConfigTransferPanel.tsx # 配置备份与批量导入
+│   │   ├── effort-control.tsx   # 滑块式推理档位控件
+│   │   ├── Modal.tsx / popover.tsx # 弹窗与浮层
+│   │   ├── model.ts             # 搜索、排序、收藏逻辑
+│   │   ├── model-identity.ts    # 模型识别：厂商、易读名称、类型
+│   │   ├── model-rows.ts        # 跨线路合并与分组
+│   │   ├── model-config.ts      # 配置数据工具函数
+│   │   ├── model-presets.ts     # 预置注册表管理
+│   │   ├── quick-profiles.ts    # 快捷方案
 │   │   ├── selection-compatibility.ts # 切换模型前的 DeepSeek 兼容预检
-│   │   ├── model-presets.ts  # 预置注册表管理
-│   │   ├── config-api.ts     # 配置 API 客户端
-│   │   ├── media-api.ts      # 媒体 API 客户端
-│   │   ├── locales.ts        # i18n（中 / 英）
-│   │   ├── types.ts          # TypeScript 类型定义
-│   │   └── style.css         # 组件样式
-│   ├── index.js              # 插件入口（服务端）
-│   ├── openrouter-media.js   # OpenRouter 媒体后端
-│   ├── model-config-api.js   # 模型配置 API 后端
+│   │   ├── config-api.ts        # 配置 API 客户端
+│   │   ├── media-api.ts         # 媒体 API 客户端
+│   │   ├── remote-compat.ts     # 宿主 Remote 适配层
+│   │   ├── locales.ts           # i18n（中 / 英）
+│   │   ├── types.ts             # TypeScript 类型定义
+│   │   └── style.css            # 组件样式（由宿主主题令牌派生）
+│   ├── index.js                 # 插件入口（服务端）
+│   ├── free-model.ts            # 免登录免费线路
+│   ├── free-gateway.ts          # 本地 OpenAI 兼容网关
+│   ├── openrouter-media.js      # OpenRouter 媒体后端
+│   ├── pollinations-media.js    # Pollinations 媒体后端
+│   ├── agnes-media.js           # Agnes 媒体后端
+│   ├── bai-relay.js             # B.AI 中继
+│   ├── model-config-api.js      # 模型配置 API 后端
+│   ├── openrouter-free-sync.js  # OpenRouter 免费线路自动同步
 │   ├── request-retry-settings.js # 实时供应商 / 模型重试设置
-│   └── media-protocol.ts     # 共享协议常量
+│   └── media-protocol.ts        # 共享协议常量
 ├── assets/
-│   ├── icon.svg              # 插件图标
-│   └── model-presets.json    # 内置模型预置
+│   ├── icon.svg                 # 插件图标
+│   ├── banner-light.svg / banner-dark.svg
+│   ├── model-presets.json       # 内置模型预置
+│   └── screenshots/             # README 截图（en/ 为英文界面）
 ├── docs/
-│   └── openrouter-media.zh-CN.md  # 媒体工具说明文档（中文）
-├── tests/                    # 单元测试
-├── lib/                      # 预构建产物
+│   ├── index.html               # GitHub Pages 项目主页
+│   ├── screenshots/             # 主页截图
+│   └── openrouter-media.zh-CN.md # 媒体工具说明文档（中文）
+├── tests/                       # 单元测试
+│   └── browser/                 # 浏览器冒烟夹具
+├── lib/                         # 预构建产物
 ├── package.json
 ├── tsconfig.json
 ├── tsdown.config.ts

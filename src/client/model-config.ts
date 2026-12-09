@@ -1,4 +1,4 @@
-import type { ModelPreset } from './model-presets.ts'
+import type { ModelPreset, PresetContext } from './model-presets.ts'
 import { applyModelPreset, matchModelPreset } from './model-presets.ts'
 
 export const PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/
@@ -108,13 +108,47 @@ export function deriveCredentialRef(provider: string): string {
   return `${provider.toUpperCase().replace(/[^A-Z0-9]+/gu, '_')}_API_KEY`
 }
 
+const NUMBERED_ID = /^(.*)-(\d+)$/u
+
+/**
+ * Route id for one more key on a vendor that is already configured:
+ * `deepseek` → `deepseek-2`, then `deepseek-3`; a numbered route counts on
+ * (`deepseek-2` → `deepseek-3`) and the retired `-copy` suffix folds in.
+ */
 export function nextProviderCopyId(sourceId: string, existingIds: readonly string[]): string {
-  const base = `${sourceId || 'provider'}-copy`
   const existing = new Set(existingIds)
-  if (!existing.has(base)) return base
+  const source = sourceId || 'provider'
+  const numbered = NUMBERED_ID.exec(source)
+  const base = /-copy(-\d+)?$/u.test(source)
+    ? source.replace(/-copy(-\d+)?$/u, '')
+    : numbered !== null && existing.has(numbered[1] ?? '') ? (numbered[1] ?? source)
+    : source
   let suffix = 2
   while (existing.has(`${base}-${suffix}`)) suffix += 1
   return `${base}-${suffix}`
+}
+
+/** Sequence number of a route id allocated by nextProviderCopyId. */
+export function providerCopyNumber(providerId: string): number | undefined {
+  const numbered = NUMBERED_ID.exec(providerId)
+  return numbered === null ? undefined : Number(numbered[2])
+}
+
+/**
+ * Display name for a second route to the same vendor: "DeepSeek" → "DeepSeek 2",
+ * "DeepSeek 2" → "DeepSeek 3". Only the number a previous copy added is replaced,
+ * so a vendor's own "GPT 4" keeps its 4.
+ */
+export function providerCopyName(displayName: string, sourceId: string, copyId: string, pattern: string): string {
+  const number = providerCopyNumber(copyId)
+  if (number === undefined) return pattern.replace('{name}', displayName).replace('{n}', '')
+  const source = NUMBERED_ID.exec(sourceId)
+  const copy = NUMBERED_ID.exec(copyId)
+  const name = displayName.trimEnd()
+  // The ids share a stem (`deepseek-2` → `deepseek-3`), so the name's number was ours.
+  const counted = source !== null && copy !== null && source[1] === copy[1]
+  const base = counted && name.endsWith(` ${source[2]}`) ? name.replace(/ \d+$/u, '') : displayName
+  return pattern.replace('{name}', base).replace('{n}', String(number))
 }
 
 /** Allocate a Completions branch id without replacing an existing provider. */
@@ -168,6 +202,14 @@ export function setOptionalString(source: Record<string, unknown>, key: string, 
   const normalized = value.trim()
   if (normalized === '') delete next[key]
   else next[key] = normalized
+  return next
+}
+
+/** Preserve spaces while the user is typing in a free-text input; save() trims on commit. */
+export function setEditableString(source: Record<string, unknown>, key: string, value: string): Record<string, unknown> {
+  const next = structuredClone(source)
+  if (value === '') delete next[key]
+  else next[key] = value
   return next
 }
 
@@ -277,13 +319,34 @@ export function setReasoningEffort(
   return next
 }
 
+/** Whether a route is OpenRouter itself, which normalizes reasoning its own way. */
+export function isOpenRouterRoute(providerId: string, profile: Record<string, unknown>): boolean {
+  if (providerId.toLocaleLowerCase().includes('openrouter')) return true
+  try {
+    const hostname = new URL(stringField(profile, 'baseURL')).hostname.toLocaleLowerCase()
+    return hostname === 'openrouter.ai' || hostname.endsWith('.openrouter.ai')
+  } catch {
+    return false
+  }
+}
+
+/** The protocol and dialect a preset is applied under. */
+export function presetContext(providerId: string, profile: Record<string, unknown>): PresetContext {
+  return { protocol: stringField(profile, 'api'), openRouter: isOpenRouterRoute(providerId, profile) }
+}
+
 /** Add selectable reasoning levels and provider-aware dispatch defaults without replacing manual compatibility values. */
 export function applyUniversalReasoningDefaults(
   providerId: string,
   profile: Record<string, unknown>,
   model: Record<string, unknown>,
+  presets?: readonly ModelPreset[],
+  context: PresetContext = presetContext(providerId, profile),
 ): Record<string, unknown> {
-  return applyReasoningDispatchDefaults(providerId, profile, setReasoningMode(model, 'all'))
+  // A model the registry knows gets the levels its vendor documents; anything else gets all seven.
+  const preset = presets === undefined ? undefined : matchModelPreset(stringField(model, 'id'), presets)
+  const leveled = preset?.levels === undefined ? setReasoningMode(model, 'all') : applyModelPreset(model, preset, true, context)
+  return applyReasoningDispatchDefaults(providerId, profile, leveled, context)
 }
 
 /** Add provider-aware reasoning dispatch compatibility without changing the model's offered levels. */
@@ -291,13 +354,17 @@ export function applyReasoningDispatchDefaults(
   providerId: string,
   profile: Record<string, unknown>,
   model: Record<string, unknown>,
+  context: PresetContext = presetContext(providerId, profile),
 ): Record<string, unknown> {
   let next = structuredClone(model)
   const protocol = stringField(profile, 'api')
   if (protocol !== 'openai-completions') return next
   const explicitFormat = compatValue(next, 'thinkingFormat')
   const format = typeof explicitFormat === 'string' ? explicitFormat : inferThinkingFormat(providerId, profile, next)
-  if (format !== undefined) next = setCompatDefault(next, 'thinkingFormat', format)
+  if (context.openRouter === true) {
+    // OpenRouter takes one normalized `reasoning.effort` whatever the upstream vendor is.
+    next = setCompatDefault(next, 'thinkingFormat', 'openrouter')
+  } else if (format !== undefined) next = setCompatDefault(next, 'thinkingFormat', format)
   if (format === 'qwen' || format === 'qwen-chat-template' || format === 'chat-template') {
     next = setCompatDefault(next, 'supportsReasoningEffort', false)
   } else if (format !== 'openrouter' && format !== 'ant-ling' && format !== 'string-thinking') {
@@ -306,15 +373,17 @@ export function applyReasoningDispatchDefaults(
   return applyReasoningCompatibilityDefaults(protocol, next).model
 }
 
-/** Add universal reasoning controls to every explicitly declared model or override on one route. */
+/** Add reasoning controls to every explicitly declared model or override on one route. */
 export function applyUniversalReasoningToProvider(
   providerId: string,
   profile: Record<string, unknown>,
+  presets?: readonly ModelPreset[],
 ): { profile: Record<string, unknown>; changed: number } {
   const next = structuredClone(profile)
+  const context = presetContext(providerId, next)
   let changed = 0
   const models = modelRecords(next).map((model) => {
-    const updated = applyUniversalReasoningDefaults(providerId, next, model)
+    const updated = applyUniversalReasoningDefaults(providerId, next, model, presets, context)
     if (JSON.stringify(updated) !== JSON.stringify(model)) changed += 1
     return updated
   })
@@ -322,7 +391,7 @@ export function applyUniversalReasoningToProvider(
   if (isRecord(next.modelOverrides)) {
     const overrides = Object.fromEntries(Object.entries(next.modelOverrides).map(([modelId, value]) => {
       if (!isRecord(value)) return [modelId, value]
-      const updated = applyUniversalReasoningDefaults(providerId, next, { id: modelId, ...value })
+      const updated = applyUniversalReasoningDefaults(providerId, next, { id: modelId, ...value }, presets, context)
       delete updated.id
       if (JSON.stringify(updated) !== JSON.stringify(value)) changed += 1
       return [modelId, updated]
@@ -332,18 +401,23 @@ export function applyUniversalReasoningToProvider(
   return { profile: next, changed }
 }
 
-/** Ensure one selectable model has all reasoning levels, using modelOverrides for inherited catalogs. */
+/**
+ * Ensure one selectable model offers reasoning levels, using modelOverrides for
+ * inherited catalogs: the registry's levels when it knows the model, all seven otherwise.
+ */
 export function ensureModelReasoning(
   providerId: string,
   profile: Record<string, unknown>,
   modelId: string,
+  presets?: readonly ModelPreset[],
 ): { profile: Record<string, unknown>; changed: boolean } {
   const next = structuredClone(profile)
+  const context = presetContext(providerId, next)
   const models = modelRecords(next)
   const position = models.findIndex(model => model.id === modelId)
   if (position >= 0) {
     const current = models[position] ?? {}
-    const updated = applyUniversalReasoningDefaults(providerId, next, current)
+    const updated = applyUniversalReasoningDefaults(providerId, next, current, presets, context)
     if (JSON.stringify(updated) === JSON.stringify(current)) return { profile: next, changed: false }
     models[position] = updated
     next.models = models
@@ -351,7 +425,7 @@ export function ensureModelReasoning(
   }
   const overrides = isRecord(next.modelOverrides) ? structuredClone(next.modelOverrides) : {}
   const current = isRecord(overrides[modelId]) ? structuredClone(overrides[modelId]) : {}
-  const updated = applyUniversalReasoningDefaults(providerId, next, { id: modelId, ...current })
+  const updated = applyUniversalReasoningDefaults(providerId, next, { id: modelId, ...current }, presets, context)
   delete updated.id
   if (JSON.stringify(updated) === JSON.stringify(current)) return { profile: next, changed: false }
   overrides[modelId] = updated
@@ -478,6 +552,78 @@ const RESPONSES_COMPAT_FIELDS = new Set([
   'supportsLongCacheRetention',
 ])
 
+const ANTHROPIC_COMPAT_FIELDS = new Set([
+  'supportsEagerToolInputStreaming',
+  'supportsLongCacheRetention',
+  'supportsCacheControlOnTools',
+  'supportsTemperature',
+  'forceAdaptiveThinking',
+  'allowEmptySignature',
+  'supportsStrictTools',
+])
+
+export function allowedCompatFieldsForProtocol(api: string): ReadonlySet<string> | undefined {
+  if (api === 'openai-completions') return COMPLETIONS_COMPAT_FIELDS
+  if (api === 'openai-responses') return RESPONSES_COMPAT_FIELDS
+  if (api === 'anthropic-messages') return ANTHROPIC_COMPAT_FIELDS
+  return undefined
+}
+
+/**
+ * Strip compat keys that the target wire protocol does not declare so switching
+ * between Anthropic, Chat Completions, and Responses never leaves invalid keys.
+ */
+export function sanitizeProviderCompatForProtocol(
+  profile: Record<string, unknown>,
+  nextApi: string,
+): { profile: Record<string, unknown>; stripped: number } {
+  const next = structuredClone(profile)
+  const allowed = allowedCompatFieldsForProtocol(nextApi)
+  let stripped = 0
+  const prune = (record: Record<string, unknown>): Record<string, unknown> => {
+    if (!isRecord(record.compat) || allowed === undefined) return record
+    const kept: Record<string, unknown> = {}
+    for (const [key, value] of Object.entries(record.compat)) {
+      if (allowed.has(key)) kept[key] = value
+      else stripped += 1
+    }
+    if (Object.keys(kept).length === 0) delete record.compat
+    else record.compat = kept
+    return record
+  }
+  prune(next)
+  if (Array.isArray(next.models)) {
+    next.models = next.models.map(item => isRecord(item) ? prune(item) : item)
+  }
+  if (isRecord(next.modelOverrides)) {
+    for (const value of Object.values(next.modelOverrides)) {
+      if (isRecord(value)) prune(value)
+    }
+  }
+  return { profile: next, stripped }
+}
+
+const PROTOCOL_SUFFIX: Record<'openai-responses' | 'openai-completions' | 'anthropic-messages', string> = {
+  'openai-responses': 'responses',
+  'openai-completions': 'completions',
+  'anthropic-messages': 'anthropic',
+}
+
+/** Allocate a collision-safe branch id for any target protocol (-responses / -completions / -anthropic). */
+export function nextProtocolRouteId(
+  sourceId: string,
+  targetProtocol: 'openai-responses' | 'openai-completions' | 'anthropic-messages',
+  existingIds: readonly string[],
+): string {
+  const stem = (sourceId || 'provider').replace(/-(?:responses|completions|anthropic)$/u, '') || (sourceId || 'provider')
+  const base = `${stem}-${PROTOCOL_SUFFIX[targetProtocol]}`
+  const existing = new Set(existingIds)
+  if (!existing.has(base)) return base
+  let suffix = 2
+  while (existing.has(`${base}-${suffix}`)) suffix += 1
+  return `${base}-${suffix}`
+}
+
 function retainProtocolCompat(source: Record<string, unknown>, allowed: ReadonlySet<string>): Record<string, unknown> {
   const next = structuredClone(source)
   if (!isRecord(next.compat)) return next
@@ -545,16 +691,18 @@ export function splitProviderByProtocol(input: {
   }
 }
 
+/** Fill every model's missing capabilities from the registry, in the dialect of the route they sit on. */
 export function applyMissingPresets(
   models: readonly Record<string, unknown>[],
   presets: readonly ModelPreset[],
+  context: PresetContext = {},
 ): { models: Record<string, unknown>[]; applied: number } {
   let applied = 0
   const next = models.map((model) => {
     const id = typeof model.id === 'string' ? model.id : ''
     const preset = matchModelPreset(id, presets)
     if (preset === undefined) return structuredClone(model)
-    const updated = applyModelPreset(model, preset, false)
+    const updated = applyModelPreset(model, preset, false, context)
     if (JSON.stringify(updated) !== JSON.stringify(model)) applied += 1
     return updated
   })
@@ -599,9 +747,10 @@ export function mergeDiscoveredModelsWithPresets(
   models: readonly Record<string, unknown>[],
   discovered: readonly ModelCandidate[],
   presets: readonly ModelPreset[],
+  context: PresetContext = {},
 ): { models: Record<string, unknown>[]; added: number; enriched: number; presetsApplied: number } {
   const merged = mergeDiscoveredModels(models, discovered)
-  const presetResult = applyMissingPresets(merged.models, presets)
+  const presetResult = applyMissingPresets(merged.models, presets, context)
   return { ...merged, models: presetResult.models, presetsApplied: presetResult.applied }
 }
 

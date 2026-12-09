@@ -70,6 +70,7 @@ export function registerBaiRelay(ctx, rawConfig = {}) {
   ctx.effect(() => ctx.webServer.register({
     kind: 'prefix',
     path: BAI_RELAY_PATH,
+    auth: 'anonymous',
     handler: createRelayHandler(BAI_RELAY_PATH, config, 'B.AI'),
   }), 'dsh-model-palette: loopback B.AI relay')
 }
@@ -82,6 +83,7 @@ export function registerProviderRelays(ctx, rawConfig = {}) {
     ctx.effect(() => ctx.webServer.register({
       kind: 'prefix',
       path,
+      auth: 'anonymous',
       handler: createRelayHandler(path, relay.config, relay.id),
     }), `dsh-model-palette: loopback provider relay ${relay.id}`)
   }

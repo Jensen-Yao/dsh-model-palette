@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
+import { Icon } from './icons.tsx'
+import { ProviderIcon } from './ProviderIcon.tsx'
 import {
   downloadAgnesVideo,
   downloadVideo,
@@ -60,7 +62,7 @@ export function MediaPanel({ t }: MediaPanelProps) {
   const [agnesImageRatio, setAgnesImageRatio] = useState('1:1')
   const [agnesVideoSeconds, setAgnesVideoSeconds] = useState('5')
   const [agnesVideoRatio, setAgnesVideoRatio] = useState('16:9')
-  const [agnesJobId, setAgnesJobId] = useState('')
+  const [jobBackend, setJobBackend] = useState<'openrouter' | 'agnes'>('openrouter')
   const [pollinationsModels, setPollinationsModels] = useState<PollinationsModel[] | null>(null)
   const [pollinationsModel, setPollinationsModel] = useState('')
   const [pollinationsWidth, setPollinationsWidth] = useState('1024')
@@ -182,20 +184,8 @@ export function MediaPanel({ t }: MediaPanelProps) {
     if (!Number.isInteger(seconds) || seconds < 4 || seconds > 12) throw new Error(t('media.agnesSecondsInvalid'))
     const result = await generateAgnesVideo({ prompt: videoPrompt.trim(), seconds, aspect_ratio: agnesVideoRatio })
     setJobId(result.id)
-    setAgnesJobId(result.id)
+    setJobBackend('agnes')
     return { title: t('media.videoSubmitted'), detail: `${result.id}${result.status === undefined ? '' : ` · ${result.status}`}` }
-  })
-
-  const checkAgnesStatus = () => run('agnes-status', async () => {
-    if (agnesJobId.trim() === '' && jobId.trim() === '') throw new Error(t('media.jobRequired'))
-    const result = await getAgnesVideoStatus((agnesJobId.trim() !== '' ? agnesJobId : jobId).trim())
-    return { title: t('media.statusDone'), detail: JSON.stringify(result, null, 2) }
-  })
-
-  const downloadAgnes = () => run('agnes-download', async () => {
-    if (agnesJobId.trim() === '' && jobId.trim() === '') throw new Error(t('media.jobRequired'))
-    const result = await downloadAgnesVideo((agnesJobId.trim() !== '' ? agnesJobId : jobId).trim(), videoOutputName.trim() === '' ? undefined : videoOutputName.trim())
-    return { title: t('media.downloadDone'), detail: result.path }
   })
 
   const submitImage = () => run('image', async () => {
@@ -223,18 +213,20 @@ export function MediaPanel({ t }: MediaPanelProps) {
     if (acknowledgePossibleCharge) setVideoChargeConfirmed(false)
     const result = await generateVideo({ model: videoModel, prompt: videoPrompt.trim(), ...(duration === undefined ? {} : { duration }), ...(acknowledgePossibleCharge ? { acknowledgePossibleCharge: true } : {}) })
     setJobId(result.id)
+    setJobBackend('openrouter')
     return { title: t('media.videoSubmitted'), detail: `${result.manual_paid_override ? `${t('media.manualPaidUsed')}\n` : ''}${result.id}${result.status === undefined ? '' : ` · ${result.status}`}` }
   })
 
-  const checkStatus = () => run('status', async () => {
+  const checkJob = () => run(jobBackend === 'agnes' ? 'agnes-status' : 'status', async () => {
     if (jobId.trim() === '') throw new Error(t('media.jobRequired'))
-    const result = await getVideoStatus(jobId.trim())
+    const result = jobBackend === 'agnes' ? await getAgnesVideoStatus(jobId.trim()) : await getVideoStatus(jobId.trim())
     return { title: t('media.statusDone'), detail: JSON.stringify(result, null, 2) }
   })
 
-  const download = () => run('download', async () => {
+  const downloadJob = () => run(jobBackend === 'agnes' ? 'agnes-download' : 'download', async () => {
     if (jobId.trim() === '') throw new Error(t('media.jobRequired'))
-    const result = await downloadVideo(jobId.trim(), videoOutputName.trim() === '' ? undefined : videoOutputName.trim())
+    const outputName = videoOutputName.trim() === '' ? undefined : videoOutputName.trim()
+    const result = jobBackend === 'agnes' ? await downloadAgnesVideo(jobId.trim(), outputName) : await downloadVideo(jobId.trim(), outputName)
     return { title: t('media.downloadDone'), detail: result.path }
   })
 
@@ -251,37 +243,38 @@ export function MediaPanel({ t }: MediaPanelProps) {
   const selectedVideo = videos.find((model) => model.id === videoModel)
   const imageNeedsConfirmation = selectedImage !== undefined && mediaModelNeedsConfirmation(selectedImage, paidImagesEnabled)
   const videoNeedsConfirmation = selectedVideo !== undefined && mediaModelNeedsConfirmation(selectedVideo, paidVideosEnabled)
-  const imageCanSubmit = imageSelectionAvailable && (!imageNeedsConfirmation || imageChargeConfirmed)
-  const videoCanSubmit = videoSelectionAvailable && (!videoNeedsConfirmation || videoChargeConfirmed)
+  // Free backends need no paid-model confirmation, so only the OpenRouter branch gates on it.
+  const imageCanSubmit = imageProvider !== 'openrouter' || (imageSelectionAvailable && (!imageNeedsConfirmation || imageChargeConfirmed))
+  const videoCanSubmit = videoProvider !== 'openrouter' || (videoSelectionAvailable && (!videoNeedsConfirmation || videoChargeConfirmed))
+  const imageAction = imageProvider === 'agnes' ? submitAgnesImage : imageProvider === 'pollinations' ? submitPollinationsImage : submitImage
+  const imageBusy = pending === 'image' || pending === 'pollinations-image' || pending === 'agnes-image'
+  const videoAction = videoProvider === 'agnes' ? submitAgnesVideo : submitVideo
+  const videoBusy = pending === 'video' || pending === 'agnes-video'
+  const hasJob = jobId.trim() !== ''
 
   return (
     <main className="dmp-media">
-      <div className="dmp-media-intro">
-        <div>
-          <strong>{t('media.title')}</strong>
-          <span>{t('media.intro')}</span>
-        </div>
-        <span className="dmp-media-safety">{t('media.priceProtection')}</span>
-      </div>
-
       <section className="dmp-media-catalog" aria-live="polite">
-        <div>
+        <div className="dmp-media-catalog-copy">
           <strong>{t('media.catalog')}</strong>
           <span>{pending === 'catalog' ? t('media.catalogLoading') : `${images.length} ${t('media.imageCount')}（${freeImages} ${t('media.free')}） · ${videos.length} ${t('media.videoCount')}（${freeVideos} ${t('media.free')}）`}</span>
         </div>
-        <button type="button" disabled={busy} onClick={() => void loadCatalog()}>{t('media.refresh')}</button>
+        <em className="dmp-pill is-free">{t('media.priceProtection')}</em>
+        <button type="button" className="dmp-btn" disabled={busy} onClick={() => void loadCatalog()}><Icon name="refresh" size={14} />{t('media.refresh')}</button>
       </section>
 
-      {error !== null && <div className="dmp-media-error" role="alert">{error}</div>}
-      {feedback !== null && <div className="dmp-media-feedback" aria-live="polite"><strong>{feedback.title}</strong><pre>{feedback.detail}</pre></div>}
+      {error !== null && <div className="dmp-banner is-error" role="alert">{error}</div>}
+      {feedback !== null && <div className="dmp-banner is-ok" role="status" aria-live="polite"><strong>{feedback.title}</strong><pre>{feedback.detail}</pre></div>}
 
       <div className="dmp-media-grid">
-        <section className="dmp-media-card">
-          <div className="dmp-media-card-heading">
-            <span className="dmp-media-icon" aria-hidden="true">▧</span>
-            <div><h3>{t('media.imageTitle')}</h3><p>{t('media.imageDescription')}</p></div>
+        <section className="dmp-card">
+          <div className="dmp-card-head">
+            <div className="dmp-card-title">
+              <span className="dmp-card-icon" aria-hidden="true"><Icon name="media" size={16} /></span>
+              <div><h3>{t('media.imageTitle')}</h3><p>{t('media.imageDescription')}</p></div>
+            </div>
           </div>
-          <div className="dmp-media-provider-row" role="radiogroup" aria-label={t('media.imageProvider')}>
+          <div className="dmp-segments" role="radiogroup" aria-label={t('media.imageProvider')}>
             {(['openrouter', 'pollinations', 'agnes'] as const).map((provider) => (
               <button
                 key={provider}
@@ -291,26 +284,26 @@ export function MediaPanel({ t }: MediaPanelProps) {
                 className={imageProvider === provider ? 'is-active' : ''}
                 disabled={busy}
                 onClick={() => setImageProvider(provider)}
-              >{t(provider === 'openrouter' ? 'media.providerOpenRouter' : provider === 'pollinations' ? 'media.providerPollinations' : 'media.providerAgnes')}</button>
+              ><ProviderIcon id={provider} size={13} colored />{t(provider === 'openrouter' ? 'media.providerOpenRouter' : provider === 'pollinations' ? 'media.providerPollinations' : 'media.providerAgnes')}</button>
             ))}
           </div>
           {imageProvider === 'agnes' ? (
             <>
-              {agnesModels !== null && !agnesModels.credential_ready && <p className="dmp-media-hint" role="alert">{t('media.agnesKeyMissing')}</p>}
-              <label className="dmp-media-field">
+              {agnesModels !== null && !agnesModels.credential_ready && <p className="dmp-note" role="alert">{t('media.agnesKeyMissing')}</p>}
+              <label className="dmp-field">
                 <span>{t('media.model')}</span>
                 <select value={agnesImageModel} onChange={(event) => setAgnesImageModel(event.currentTarget.value)} disabled={busy}>
                   {(agnesModels?.images ?? []).map((row) => <option key={row.id} value={row.id}>{row.id}</option>)}
                 </select>
               </label>
-              <div className="dmp-media-dimensions">
-                <label className="dmp-media-field">
+              <div className="dmp-field-pair">
+                <label className="dmp-field">
                   <span>{t('media.size')}</span>
                   <select value={agnesImageSize} onChange={(event) => setAgnesImageSize(event.currentTarget.value)} disabled={busy}>
                     {(agnesModels?.images[0]?.supported_sizes ?? ['1K', '2K', '3K', '4K']).map((size) => <option key={size} value={size}>{size}</option>)}
                   </select>
                 </label>
-                <label className="dmp-media-field">
+                <label className="dmp-field">
                   <span>{t('media.ratio')}</span>
                   <select value={agnesImageRatio} onChange={(event) => setAgnesImageRatio(event.currentTarget.value)} disabled={busy}>
                     {(agnesModels?.images[0]?.supported_ratios ?? ['1:1']).map((ratio) => <option key={ratio} value={ratio}>{ratio}</option>)}
@@ -320,67 +313,61 @@ export function MediaPanel({ t }: MediaPanelProps) {
             </>
           ) : imageProvider === 'pollinations' ? (
             <>
-              <label className="dmp-media-field">
+              <label className="dmp-field">
                 <span>{t('media.model')}</span>
                 <select value={pollinationsModel} onChange={(event) => setPollinationsModel(event.currentTarget.value)} disabled={busy}>
                   {(pollinationsModels ?? [{ id: 'flux', free: true }]).map((model) => <option key={model.id} value={model.id}>{model.id}</option>)}
                 </select>
               </label>
-              {pollinationsUnavailable !== null && <p className="dmp-media-hint" role="status">{t('media.pollinationsFallback', { message: pollinationsUnavailable })}</p>}
-              <div className="dmp-media-dimensions">
-                <label className="dmp-media-field">
+              {pollinationsUnavailable !== null && <p className="dmp-note" role="status">{t('media.pollinationsFallback', { message: pollinationsUnavailable })}</p>}
+              <div className="dmp-field-pair">
+                <label className="dmp-field">
                   <span>{t('media.width')}</span>
                   <input type="number" min="64" max="2048" step="1" value={pollinationsWidth} onChange={(event) => setPollinationsWidth(event.currentTarget.value)} disabled={busy} />
                 </label>
-                <label className="dmp-media-field">
+                <label className="dmp-field">
                   <span>{t('media.height')}</span>
                   <input type="number" min="64" max="2048" step="1" value={pollinationsHeight} onChange={(event) => setPollinationsHeight(event.currentTarget.value)} disabled={busy} />
                 </label>
               </div>
             </>
           ) : (
-          <label className="dmp-media-field">
-            <span>{t('media.model')}</span>
-            <select value={imageModel} onChange={(event) => { setImageModel(event.currentTarget.value); setImageChargeConfirmed(false) }} disabled={busy || images.length === 0}>
-              {images.length === 0 && <option value="">{t('media.noModels')}</option>}
-              {images.length > 0 && !imageSelectionAvailable && <option value="">{t('media.chooseModel')}</option>}
-              {images.map((model) => <option key={model.id} value={model.id}>{modelLabel(model, paidImagesEnabled, t)}</option>)}
-            </select>
-          </label>
+            <label className="dmp-field">
+              <span>{t('media.model')}</span>
+              <select value={imageModel} onChange={(event) => { setImageModel(event.currentTarget.value); setImageChargeConfirmed(false) }} disabled={busy || images.length === 0}>
+                {images.length === 0 && <option value="">{t('media.noModels')}</option>}
+                {images.length > 0 && !imageSelectionAvailable && <option value="">{t('media.chooseModel')}</option>}
+                {images.map((model) => <option key={model.id} value={model.id}>{modelLabel(model, paidImagesEnabled, t)}</option>)}
+              </select>
+            </label>
           )}
-          {imageProvider === 'openrouter' && imageNeedsConfirmation && <label className="dmp-media-paid-confirm">
+          {imageProvider === 'openrouter' && imageNeedsConfirmation && <label className="dmp-paid-confirm">
             <input type="checkbox" checked={imageChargeConfirmed} onChange={(event) => setImageChargeConfirmed(event.currentTarget.checked)} disabled={busy} />
             <span><strong>{t('media.manualPaidTitle')}</strong><small>{t('media.manualPaidDescription')}</small></span>
           </label>}
-          <label className="dmp-media-field dmp-media-field-wide">
+          <label className="dmp-field">
             <span>{t('media.prompt')}</span>
             <textarea value={imagePrompt} onChange={(event) => setImagePrompt(event.currentTarget.value)} placeholder={t('media.imagePromptPlaceholder')} />
           </label>
-          <label className="dmp-media-field">
+          <label className="dmp-field">
             <span>{t('media.outputOptional')}</span>
             <input value={imageOutputName} onChange={(event) => setImageOutputName(event.currentTarget.value)} placeholder="my-image" />
           </label>
-          {imageProvider === 'agnes' ? (
-            <button className="dmp-media-primary" type="button" disabled={busy} onClick={() => void submitAgnesImage()}>
-              {pending === 'agnes-image' ? t('media.running') : t('media.generateImage')}
+          <div className="dmp-card-actions">
+            <button type="button" className="dmp-btn is-primary is-block" disabled={busy || !imageCanSubmit} onClick={() => void imageAction()}>
+              {imageBusy ? t('media.running') : t('media.generateImage')}
             </button>
-          ) : imageProvider === 'pollinations' ? (
-            <button className="dmp-media-primary" type="button" disabled={busy} onClick={() => void submitPollinationsImage()}>
-              {pending === 'pollinations-image' ? t('media.running') : t('media.generateImage')}
-            </button>
-          ) : (
-          <button className="dmp-media-primary" type="button" disabled={busy || !imageCanSubmit} onClick={() => void submitImage()}>
-            {pending === 'image' ? t('media.running') : t('media.generateImage')}
-          </button>
-          )}
+          </div>
         </section>
 
-        <section className="dmp-media-card">
-          <div className="dmp-media-card-heading">
-            <span className="dmp-media-icon" aria-hidden="true">▷</span>
-            <div><h3>{t('media.videoTitle')}</h3><p>{t('media.videoDescription')}</p></div>
+        <section className="dmp-card">
+          <div className="dmp-card-head">
+            <div className="dmp-card-title">
+              <span className="dmp-card-icon" aria-hidden="true"><Icon name="video" size={16} /></span>
+              <div><h3>{t('media.videoTitle')}</h3><p>{t('media.videoDescription')}</p></div>
+            </div>
           </div>
-          <div className="dmp-media-provider-row" role="radiogroup" aria-label={t('media.videoProvider')}>
+          <div className="dmp-segments" role="radiogroup" aria-label={t('media.videoProvider')}>
             {(['openrouter', 'agnes'] as const).map((provider) => (
               <button
                 key={provider}
@@ -390,24 +377,24 @@ export function MediaPanel({ t }: MediaPanelProps) {
                 className={videoProvider === provider ? 'is-active' : ''}
                 disabled={busy}
                 onClick={() => setVideoProvider(provider)}
-              >{t(provider === 'openrouter' ? 'media.providerOpenRouter' : 'media.providerAgnes')}</button>
+              ><ProviderIcon id={provider} size={13} colored />{t(provider === 'openrouter' ? 'media.providerOpenRouter' : 'media.providerAgnes')}</button>
             ))}
           </div>
           {videoProvider === 'agnes' ? (
             <>
-              {agnesModels !== null && !agnesModels.credential_ready && <p className="dmp-media-hint" role="alert">{t('media.agnesKeyMissing')}</p>}
-              <label className="dmp-media-field">
+              {agnesModels !== null && !agnesModels.credential_ready && <p className="dmp-note" role="alert">{t('media.agnesKeyMissing')}</p>}
+              <label className="dmp-field">
                 <span>{t('media.model')}</span>
                 <select value={agnesModels?.videos[0]?.id ?? 'agnes-video-2.5-flash'} disabled>
                   <option value={agnesModels?.videos[0]?.id ?? 'agnes-video-2.5-flash'}>{agnesModels?.videos[0]?.id ?? 'agnes-video-2.5-flash'} · 720P</option>
                 </select>
               </label>
-              <div className="dmp-media-dimensions">
-                <label className="dmp-media-field">
+              <div className="dmp-field-pair">
+                <label className="dmp-field">
                   <span>{t('media.seconds')}</span>
                   <input type="number" min="4" max="12" step="1" value={agnesVideoSeconds} onChange={(event) => setAgnesVideoSeconds(event.currentTarget.value)} disabled={busy} />
                 </label>
-                <label className="dmp-media-field">
+                <label className="dmp-field">
                   <span>{t('media.ratio')}</span>
                   <select value={agnesVideoRatio} onChange={(event) => setAgnesVideoRatio(event.currentTarget.value)} disabled={busy}>
                     {(agnesModels?.videos[0]?.supported_aspect_ratios ?? ['16:9']).map((ratio) => <option key={ratio} value={ratio}>{ratio}</option>)}
@@ -416,61 +403,74 @@ export function MediaPanel({ t }: MediaPanelProps) {
               </div>
             </>
           ) : (
-          <>
-          <label className="dmp-media-field">
-            <span>{t('media.model')}</span>
-            <select value={videoModel} onChange={(event) => { setVideoModel(event.currentTarget.value); setVideoChargeConfirmed(false) }} disabled={busy || videos.length === 0}>
-              {videos.length === 0 && <option value="">{t('media.noModels')}</option>}
-              {videos.length > 0 && !videoSelectionAvailable && <option value="">{t('media.chooseModel')}</option>}
-              {videos.map((model) => <option key={model.id} value={model.id}>{modelLabel(model, paidVideosEnabled, t)}</option>)}
-            </select>
-          </label>
-          {videoNeedsConfirmation && <label className="dmp-media-paid-confirm">
-            <input type="checkbox" checked={videoChargeConfirmed} onChange={(event) => setVideoChargeConfirmed(event.currentTarget.checked)} disabled={busy} />
-            <span><strong>{t('media.manualPaidTitle')}</strong><small>{t('media.manualPaidDescription')}</small></span>
-          </label>}
-          <label className="dmp-media-field dmp-media-field-wide">
+            <>
+              <label className="dmp-field">
+                <span>{t('media.model')}</span>
+                <select value={videoModel} onChange={(event) => { setVideoModel(event.currentTarget.value); setVideoChargeConfirmed(false) }} disabled={busy || videos.length === 0}>
+                  {videos.length === 0 && <option value="">{t('media.noModels')}</option>}
+                  {videos.length > 0 && !videoSelectionAvailable && <option value="">{t('media.chooseModel')}</option>}
+                  {videos.map((model) => <option key={model.id} value={model.id}>{modelLabel(model, paidVideosEnabled, t)}</option>)}
+                </select>
+              </label>
+              {videoNeedsConfirmation && <label className="dmp-paid-confirm">
+                <input type="checkbox" checked={videoChargeConfirmed} onChange={(event) => setVideoChargeConfirmed(event.currentTarget.checked)} disabled={busy} />
+                <span><strong>{t('media.manualPaidTitle')}</strong><small>{t('media.manualPaidDescription')}</small></span>
+              </label>}
+              <label className="dmp-field">
+                <span>{t('media.durationOptional')}</span>
+                <input type="number" min="1" max="60" step="1" value={videoDuration} onChange={(event) => setVideoDuration(event.currentTarget.value)} placeholder="5" disabled={busy} />
+              </label>
+            </>
+          )}
+          <label className="dmp-field">
             <span>{t('media.prompt')}</span>
-            <textarea value={videoPrompt} onChange={(event) => setVideoPrompt(event.currentTarget.value)} placeholder={t('media.videoPromptPlaceholder')} />
+            <textarea value={videoPrompt} onChange={(event) => setVideoPrompt(event.currentTarget.value)} placeholder={t('media.videoPromptPlaceholder')} disabled={busy} />
           </label>
-          <label className="dmp-media-field dmp-media-duration">
-            <span>{t('media.durationOptional')}</span>
-            <input type="number" min="1" max="60" step="1" value={videoDuration} onChange={(event) => setVideoDuration(event.currentTarget.value)} placeholder="5" />
-          </label>
-          </>
-          )}
-          {videoProvider === 'agnes' ? (
-            <button className="dmp-media-primary" type="button" disabled={busy} onClick={() => void submitAgnesVideo()}>
-              {pending === 'agnes-video' ? t('media.running') : t('media.generateVideo')}
+          <div className="dmp-card-actions">
+            <button type="button" className="dmp-btn is-primary is-block" disabled={busy || !videoCanSubmit} onClick={() => void videoAction()}>
+              {videoBusy ? t('media.running') : t('media.generateVideo')}
             </button>
-          ) : (
-          <button className="dmp-media-primary" type="button" disabled={busy || !videoCanSubmit} onClick={() => void submitVideo()}>
-            {pending === 'video' ? t('media.running') : t('media.generateVideo')}
-          </button>
-          )}
+          </div>
         </section>
       </div>
 
-      <section className="dmp-media-card dmp-media-jobs">
-        <div className="dmp-media-card-heading">
-          <span className="dmp-media-icon" aria-hidden="true">↓</span>
-          <div><h3>{t('media.jobsTitle')}</h3><p>{t('media.jobsDescription')}</p></div>
-        </div>
-        <div className="dmp-media-job-row">
-          <label className="dmp-media-field">
-            <span>{t('media.jobId')}</span>
-            <input value={jobId} onChange={(event) => setJobId(event.currentTarget.value)} placeholder="generation-id" />
-          </label>
-          <label className="dmp-media-field">
-            <span>{t('media.outputOptional')}</span>
-            <input value={videoOutputName} onChange={(event) => setVideoOutputName(event.currentTarget.value)} placeholder="my-video" />
-          </label>
-          <div className="dmp-media-actions dmp-media-job-actions">
-            <button type="button" disabled={busy} onClick={() => void checkStatus()}>{pending === 'status' ? t('media.running') : t('media.checkStatus')}</button>
-            <button className="dmp-media-primary" type="button" disabled={busy} onClick={() => void download()}>{pending === 'download' ? t('media.running') : t('media.downloadVideo')}</button>
-            <button type="button" disabled={busy} onClick={() => void checkAgnesStatus()}>{pending === 'agnes-status' ? t('media.running') : t('media.agnesCheckStatus')}</button>
-            <button type="button" disabled={busy} onClick={() => void downloadAgnes()}>{pending === 'agnes-download' ? t('media.running') : t('media.agnesDownloadVideo')}</button>
+      <section className="dmp-card">
+        <div className="dmp-card-head">
+          <div className="dmp-card-title">
+            <span className="dmp-card-icon" aria-hidden="true"><Icon name="download" size={16} /></span>
+            <div><h3>{t('media.jobsTitle')}</h3><p>{t('media.jobsDescription')}</p></div>
           </div>
+        </div>
+        <div className="dmp-segments" role="radiogroup" aria-label={t('media.jobsProvider')}>
+          {(['openrouter', 'agnes'] as const).map((provider) => (
+            <button
+              key={provider}
+              type="button"
+              role="radio"
+              aria-checked={jobBackend === provider}
+              className={jobBackend === provider ? 'is-active' : ''}
+              disabled={busy}
+              onClick={() => setJobBackend(provider)}
+            ><ProviderIcon id={provider} size={13} colored />{t(provider === 'openrouter' ? 'media.providerOpenRouter' : 'media.providerAgnes')}</button>
+          ))}
+        </div>
+        <div className="dmp-field-pair">
+          <label className="dmp-field">
+            <span>{t('media.jobId')}</span>
+            <input value={jobId} onChange={(event) => setJobId(event.currentTarget.value)} placeholder="generation-id" disabled={busy} />
+          </label>
+          <label className="dmp-field">
+            <span>{t('media.outputOptional')}</span>
+            <input value={videoOutputName} onChange={(event) => setVideoOutputName(event.currentTarget.value)} placeholder="my-video" disabled={busy} />
+          </label>
+        </div>
+        <div className="dmp-card-actions">
+          <button type="button" className="dmp-btn" disabled={busy || !hasJob} onClick={() => void checkJob()}>
+            {pending === 'status' || pending === 'agnes-status' ? t('media.running') : t('media.checkStatus')}
+          </button>
+          <button type="button" className="dmp-btn is-primary" disabled={busy || !hasJob} onClick={() => void downloadJob()}>
+            {pending === 'download' || pending === 'agnes-download' ? t('media.running') : t('media.downloadVideo')}
+          </button>
         </div>
       </section>
     </main>
