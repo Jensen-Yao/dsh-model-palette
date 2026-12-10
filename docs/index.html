@@ -3,8 +3,8 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>dsh-model-palette 0.24.0 · DeepSeek Harness 全局模型命令面板</title>
-<meta name="description" content="dsh-model-palette 0.24.0：Alt+M 呼出的全局模型命令面板，跨线路合并模型、两栏式供应商配置、滑块式推理档位、免登录免费模型、图像与视频生成，明暗主题跟随宿主。" />
+<title>dsh-model-palette 0.24.1 · DeepSeek Harness 全局模型命令面板</title>
+<meta name="description" content="dsh-model-palette 0.24.1：Alt+M 呼出的全局模型命令面板，跨线路合并模型、两栏式供应商配置、四协议选择与探测、滑块式推理档位、免登录免费模型、图像与视频生成，明暗主题跟随宿主。" />
 <link rel="icon" href="icon.svg" type="image/svg+xml" />
 <style>
   :root {
@@ -187,7 +187,7 @@
       <a href="#features">特性</a>
       <a href="#shots">截图</a>
       <a href="#start">快速开始</a>
-      <span class="nav-version">v0.24.0</span>
+      <span class="nav-version">v0.24.1</span>
       <a class="nav-cta" href="https://github.com/Jensen-Yao/dsh-model-palette" target="_blank" rel="noopener">GitHub</a>
     </div>
   </div>
@@ -196,7 +196,7 @@
 <main id="top">
   <!-- HERO -->
   <section class="hero">
-    <span class="kicker reveal in"><span class="dot"></span>已发布 v0.24.0 · 整个面板重新设计</span>
+    <span class="kicker reveal in"><span class="dot"></span>已发布 v0.24.1 · 四协议支持与面板重构</span>
     <h1 class="reveal in d1">模型切换，<em>一气呵成</em></h1>
     <p class="lede reveal in d2">DeepSeek Harness 的全局模型命令面板：Alt+M 随处呼出，同一模型的多条线路合并成一行，供应商配置点谁就显示谁，推理档位在输入区下方滑一下就调好。</p>
     <div class="tabs-strip reveal in d2" aria-label="面板的五个页签">
@@ -207,7 +207,7 @@
       <button class="copy-btn" id="copy" data-cmd="dsh plugin add github:Jensen-Yao/dsh-model-palette">复制</button>
     </div>
     <div class="hero-ctas reveal in d3">
-      <a class="btn btn-primary" href="https://github.com/Jensen-Yao/dsh-model-palette/releases/tag/v0.24.0" target="_blank" rel="noopener">下载 v0.24.0 ↗</a>
+      <a class="btn btn-primary" href="https://github.com/Jensen-Yao/dsh-model-palette/releases/tag/v0.24.1" target="_blank" rel="noopener">下载 v0.24.1 ↗</a>
       <a class="btn btn-ghost" href="https://github.com/Jensen-Yao/dsh-model-palette/blob/main/README.zh-CN.md" target="_blank" rel="noopener">中文文档</a>
     </div>
     <div class="meter-chip reveal in d4">推理档位 <span class="meter"><b></b><b></b><b></b><b></b></span> 供应商默认 → low → medium → high</div>
@@ -292,7 +292,7 @@
   <section>
     <div class="stats reveal">
       <div class="stat"><b data-count="696">0</b><span>内置模型预置</span></div>
-      <div class="stat"><b data-count="223">0</b><span>自动化测试</span></div>
+      <div class="stat"><b data-count="224">0</b><span>自动化测试</span></div>
       <div class="stat"><b data-count="5">0</b><span>面板页签</span></div>
       <div class="stat"><b data-count="12">0</b><span>媒体生成工具</span></div>
     </div>
@@ -303,7 +303,7 @@
     <div class="sec-head reveal">
       <span class="no">02 — SCREENSHOTS</span>
       <h2>界面一览</h2>
-      <p>0.24.0 的实际界面，中英双语、明暗两种主题都来自同一个构建产物。</p>
+      <p>0.24.1 的实际界面，中英双语、明暗两种主题都来自同一个构建产物。</p>
     </div>
     <div class="wall">
       <figure class="shot reveal"><img src="screenshots/palette-route-menu.png" alt="线路菜单：同一个模型的四条可用线路" width="1740" height="1200" loading="lazy" /><figcaption>线路菜单 · 同一个模型换个供应商</figcaption></figure>
@@ -331,7 +331,7 @@
         <p>直接从 GitHub 安装，或在 DSH profile 里指向 Release 中的 tarball。</p>
         <pre>dsh plugin add <span class="c">github:Jensen-Yao/dsh-model-palette</span>
 <span class="c"># 或</span>
-pnpm add <span class="c">file:./dsh-model-palette-0.24.0.tgz</span></pre>
+pnpm add <span class="c">file:./dsh-model-palette-0.24.1.tgz</span></pre>
       </div>
       <div class="step reveal d1">
         <h3>确认已启用</h3>
@@ -356,7 +356,7 @@ pnpm add <span class="c">file:./dsh-model-palette-0.24.0.tgz</span></pre>
 <footer>
   <div class="foot">
     <span class="brand"><span class="mark">⌘</span>dsh-model-palette</span>
-    <span>MIT License · v0.24.0</span>
+    <span>MIT License · v0.24.1</span>
     <span class="sep"></span>
     <a href="https://github.com/Jensen-Yao/dsh-model-palette" target="_blank" rel="noopener">GitHub</a>
     <a href="https://github.com/Jensen-Yao/dsh-model-palette/releases" target="_blank" rel="noopener">Releases</a>

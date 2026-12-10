@@ -6,7 +6,7 @@
   <p>
     <a href="https://github.com/Jensen-Yao/dsh-model-palette/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
     <a href="https://github.com/Jensen-Yao/dsh-model-palette/releases"><img src="https://img.shields.io/github/v/release/Jensen-Yao/dsh-model-palette?color=D97757" alt="Latest Release" /></a>
-    <a href="https://github.com/Jensen-Yao/dsh-model-palette/releases/tag/v0.24.0"><img src="https://img.shields.io/badge/version-0.24.0-D97757" alt="v0.24.0" /></a>
+    <a href="https://github.com/Jensen-Yao/dsh-model-palette/releases/tag/v0.24.1"><img src="https://img.shields.io/badge/version-0.24.1-D97757" alt="v0.24.1" /></a>
     <a href="https://jensen-yao.github.io/dsh-model-palette/"><img src="https://img.shields.io/badge/project-site-Claude%20style-7A8B6F" alt="Project site" /></a>
     <a href="https://github.com/Jensen-Yao/dsh-model-palette/blob/main/README.zh-CN.md"><img src="https://img.shields.io/badge/中文文档-available-07c160" alt="中文文档" /></a>
   </p>
@@ -43,7 +43,7 @@
 
 Project site: [jensen-yao.github.io/dsh-model-palette](https://jensen-yao.github.io/dsh-model-palette/)
 
-Current release: [v0.24.0](https://github.com/Jensen-Yao/dsh-model-palette/releases/tag/v0.24.0)
+Current release: [v0.24.1](https://github.com/Jensen-Yao/dsh-model-palette/releases/tag/v0.24.1)
 
 The plugin bridges DSH 0.1 native settings and DSH 0.2 profile-backed SettingsForms. The bundled preset registry contains 696 vendor-verified entries (v7).
 
@@ -52,7 +52,7 @@ The plugin bridges DSH 0.1 native settings and DSH 0.2 profile-backed SettingsFo
 - **Five tabs** — Models / Providers / Media / Relay / Quick — replace the tool entries that used to sit at the bottom of the left rail.
 - **Merge duplicates** — one row per model across providers. The right side names the current route and counts the others (`Alpha Relay +3`); opening the route menu shows per-route capacity (`context → max output`), switches routes, and remembers your choice. The list groups by vendor with collapsible sections, model ids become readable names (`claude-sonnet-5` → Claude Sonnet 5), and non-chat models carry an Image / Video / Audio / Embedding / Rerank tag.
 - **From a model straight to its config** — with a provider selected, **Configure** in the list header jumps to that provider's form, which opens in the right-hand pane on the first screen.
-- **Provider config in two panes** — the left pane lists every provider with brand logos or colored monograms, `Resp` / `ChatC` / `Ath` protocol tags, search, needs-key / free-sync filters, and live key status dots; the right pane has **Connection / Models / Advanced** tabs with visual 3-protocol selector cards (**OpenAI Responses** / **Chat Completions** / **Anthropic Messages**), automatic compat cleanup on protocol switch, one-click sibling protocol branching, full 3-protocol live probing with response latency, monospace technical fields, and `Ctrl+S` quick save. Adding another key for an existing provider automatically numbers the ID and credential reference (`deepseek-2` / `DEEPSEEK_2_API_KEY`), built-in catalog templates save cleanly with default endpoints, and the model editor includes instant preset search chips plus full compat controls for all three protocols.
+- **Provider config in two panes** — the left pane lists every provider with brand logos or colored monograms, `Resp` / `ChatC` / `Ath` / `GenAI` protocol tags, search, needs-key / free-sync filters, and live key status dots; the right pane has **Connection / Models / Advanced** tabs with visual 4-protocol selector cards (**OpenAI Responses** / **Chat Completions** / **Anthropic Messages** / **Google GenAI**), automatic compat cleanup on protocol switch, one-click sibling protocol branching, full 4-protocol live probing and key validation with response latency, monospace technical fields, and `Ctrl+S` quick save. Adding another key for an existing provider automatically numbers the ID and credential reference (`deepseek-2` / `DEEPSEEK_2_API_KEY`, `google-2` / `GOOGLE_2_API_KEY`), built-in catalog templates save cleanly with default endpoints, and the model editor includes instant preset search chips plus full compat controls for all protocols.
 - **Reasoning effort** — the composer chip shows the level as text and opens a labeled slider-style control with proportional ascending bars right below it, flipping above the chip near the bottom edge; only the stops a model declares are listed.
 - **Follows every host theme with WCAG AA contrast** — colors derive from DSH's `--dsw-*` tokens through a dedicated contrast layer that works cleanly on both stock DSH (light/dark) and `dsh-claude-style`, fixing invisible text on primary fills, transparent borders, and faint labels.
 - **Media and quick profiles** — image generation from OpenRouter, Pollinations (keyless) and Agnes (free); video generation and job lookup from OpenRouter and Agnes; the Quick tab saves the current combination and gathers rename, update, reorder and delete.
@@ -226,7 +226,7 @@ Two panes: pick a provider on the left, edit it on the right:
 ### Install
 
 ```sh
-dsh plugin --profile web add github:Jensen-Yao/dsh-model-palette#v0.24.0
+dsh plugin --profile web add github:Jensen-Yao/dsh-model-palette#v0.24.1
 ```
 
 Restart `dsh web`, then press **<kbd>Alt+M</kbd>** or click the model trigger in the composer area.

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.24.1 - 2026-12-10
+
+First-class **Google GenAI** (`google-generative-ai`) wire protocol support across the configuration UI, protocol probing, API-key validation, and catalog templates — bringing the panel to full parity with all four DSH wire protocols (**OpenAI Responses / Chat Completions / Anthropic Messages / Google GenAI**).
+
+- **4-protocol visual picker & sibling cloning**: added the **Google GenAI** (`/v1beta/models`) protocol card, custom `google-genai` template, theme-adaptive `GenAI` sidebar badge, one-click `+ Google GenAI` sibling route cloning (`-google`), and automatic `compat` cleanup when switching to `google-generative-ai` (matching DSH's native Gemini adapter, which takes no `compat` keys).
+- **4-protocol live probing & API-key validation**: extended `src/model-config-api.js` and `ConfigPanel` to probe and validate `google-generative-ai` via `{baseURL}/models/{model}:streamGenerateContent?alt=sse` with `x-goog-api-key`, parse Gemini JSON array error payloads (`[{ error: ... }]`), classify Gemini's HTTP 400 `"API key not valid"` as an invalid credential, cancel probe streams cleanly on 2xx, and support whole-route `google-only` switching.
+- **Built-in Google catalog multi-key cloning & validation**: declared `baseURL` (`https://generativelanguage.googleapis.com/v1beta`) and `api: 'google-generative-ai'` on the built-in `google` catalog template so adding a second Google key (`google-2`) and running live key/protocol checks on built-in catalog routes work out of the box.
+- **Verification**: added Google GenAI backend, compat sanitization, and catalog tests (224 tests across 23 suites), updated the browser fixture and screenshots with a `Google GenAI` route, and verified 0 failures across all 7 skin/theme/language headless Chromium runs.
+
 ## 0.24.0 - 2026-12-09
 
 A ground-up redesign of the whole panel. Every feature of 0.23.1 stays; the

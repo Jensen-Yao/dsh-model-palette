@@ -452,7 +452,13 @@ describe('free-model reasoning prefill', () => {
       forceAdaptiveThinking: true,
     })
 
+    const toGoogle = sanitizeProviderCompatForProtocol(profile, 'google-generative-ai')
+    expect(toGoogle.stripped).toBe(4)
+    expect((toGoogle.profile.models as Array<Record<string, unknown>>)[0]!.compat).toBeUndefined()
+
     expect(nextProtocolRouteId('bankofai', 'openai-responses', ['bankofai'])).toBe('bankofai-responses')
     expect(nextProtocolRouteId('bankofai-completions', 'anthropic-messages', ['bankofai-completions', 'bankofai-anthropic'])).toBe('bankofai-anthropic-2')
+    expect(nextProtocolRouteId('bankofai-responses', 'google-generative-ai', ['bankofai-responses'])).toBe('bankofai-google')
+    expect(nextProtocolRouteId('bankofai-google', 'openai-completions', ['bankofai-google'])).toBe('bankofai-completions')
   })
 })

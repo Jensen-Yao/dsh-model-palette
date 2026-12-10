@@ -10,7 +10,7 @@ interface ConfigApiFailure {
 
 const CONFIG_API_BASE = '/model-palette/api/config'
 
-export type WireProtocol = 'openai-completions' | 'openai-responses' | 'anthropic-messages'
+export type WireProtocol = 'openai-completions' | 'openai-responses' | 'anthropic-messages' | 'google-generative-ai'
 
 export type ProtocolProbeResult = {
   protocol: WireProtocol
@@ -26,7 +26,8 @@ export type ModelProtocolProbeResult = {
   responses: ProtocolProbeResult
   completions: ProtocolProbeResult
   anthropic?: ProtocolProbeResult
-  classification: 'responses-preferred' | 'completions-only' | 'anthropic-only' | 'both' | 'unsupported'
+  google?: ProtocolProbeResult
+  classification: 'responses-preferred' | 'completions-only' | 'anthropic-only' | 'google-only' | 'both' | 'unsupported'
 }
 
 export type ApiKeyValidationResult = {
@@ -118,7 +119,7 @@ export async function revealCredential(ref: string): Promise<string> {
   return payload.value.value
 }
 
-/** Test live wire protocols (Responses, Chat Completions, and optionally Anthropic) against one model. */
+/** Test live wire protocols (Responses, Chat Completions, Anthropic, Google GenAI) against one model. */
 export async function probeProviderProtocols(input: {
   baseURL: string
   credentialRef: string

@@ -104,7 +104,7 @@ const SETTINGS_NAMESPACE = 'llm-pi-ai'
 const RETRY_SETTINGS_NAMESPACE = 'dsh-model-palette'
 const MAX_REQUEST_RETRIES = 1_000
 const PROTOCOL_SCAN_BATCH_SIZE = 100
-const PROTOCOLS: readonly WireProtocol[] = ['openai-responses', 'openai-completions', 'anthropic-messages']
+const PROTOCOLS: readonly WireProtocol[] = ['openai-responses', 'openai-completions', 'anthropic-messages', 'google-generative-ai']
 const PROTOCOL_CARDS: ReadonlyArray<{
   id: WireProtocol
   icon: string
@@ -115,12 +115,14 @@ const PROTOCOL_CARDS: ReadonlyArray<{
   { id: 'openai-responses', icon: 'responses', title: 'OpenAI Responses', short: 'Resp', endpoint: '/responses' },
   { id: 'openai-completions', icon: 'completions', title: 'Chat Completions', short: 'ChatC', endpoint: '/chat/completions' },
   { id: 'anthropic-messages', icon: 'anthropiccompat', title: 'Anthropic Messages', short: 'Ath', endpoint: '/v1/messages' },
+  { id: 'google-generative-ai', icon: 'google', title: 'Google GenAI', short: 'GenAI', endpoint: '/v1beta/models' },
 ]
 
 function protocolShortBadge(protocol: string): string {
   if (protocol === 'openai-responses') return 'Resp'
   if (protocol === 'openai-completions') return 'ChatC'
   if (protocol === 'anthropic-messages') return 'Ath'
+  if (protocol === 'google-generative-ai') return 'GenAI'
   return ''
 }
 const THINKING_FORMATS = [
@@ -239,6 +241,7 @@ function protocolClassificationLabel(classification: ModelProtocolProbeResult['c
     case 'responses-preferred': return 'config.protocolScanResponses'
     case 'completions-only': return 'config.protocolScanCompletionsOnly'
     case 'anthropic-only': return 'config.protocolScanAnthropicOnly'
+    case 'google-only': return 'config.protocolScanGoogleOnly'
     case 'both': return 'config.protocolScanBoth'
     case 'unsupported': return 'config.protocolScanUnsupported'
   }
@@ -424,7 +427,10 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardCh
     [showAllModels, visibleModels],
   )
   const protocol = stringField(draft, 'api')
-  const hasBaseURL = stringField(draft, 'baseURL').trim() !== ''
+  const activeCatalogTemplate = catalogTemplateOf(providerId.trim())
+  const effectiveBaseURL = stringField(draft, 'baseURL').trim() || activeCatalogTemplate?.baseURL || ''
+  const effectiveProtocol = protocol.trim() || activeCatalogTemplate?.api || ''
+  const hasBaseURL = effectiveBaseURL !== ''
   const protocolTestModel = models.find(model => model.id === protocolTestModelId)
     ?? models.find(model => typeof model.id === 'string' && model.id.trim() !== '')
   const protocolTestModelValue = typeof protocolTestModel?.id === 'string' ? protocolTestModel.id : ''
@@ -486,6 +492,7 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardCh
     responses: modelProtocolResults?.filter(result => result.classification === 'responses-preferred' || result.classification === 'both').length ?? 0,
     completionsOnly: modelProtocolResults?.filter(result => result.classification === 'completions-only').length ?? 0,
     anthropicOnly: modelProtocolResults?.filter(result => result.classification === 'anthropic-only').length ?? 0,
+    googleOnly: modelProtocolResults?.filter(result => result.classification === 'google-only').length ?? 0,
     unsupported: modelProtocolResults?.filter(result => result.classification === 'unsupported').length ?? 0,
   }), [modelProtocolResults])
   const protocolSplitPreview = useMemo(() => {
@@ -1215,7 +1222,7 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardCh
     base.apiKeyEnv = credentialRef
     const sanitized = sanitizeProviderCompatForProtocol(base, targetProtocol).profile
     const rawName = stringField(draft, 'displayName') || providerMeta(sourceId, draft).brandName || sourceId
-    const cleanName = rawName.replace(/\s+(?:Responses|Completions|Chat|Anthropic|Messages)$/iu, '').trim() || rawName
+    const cleanName = rawName.replace(/\s+(?:Responses|Completions|Chat|Anthropic|Messages|GenAI|Google)$/iu, '').trim() || rawName
     sanitized.displayName = `${cleanName} ${providerProtocolLabel(targetProtocol)}`
     setPreviousProviderId(creating ? previousProviderId : providerId)
     setCreating(true)
@@ -1239,7 +1246,7 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardCh
 
   const probeProtocols = async () => {
     if (busy !== null) return
-    const baseURL = stringField(draft, 'baseURL').trim()
+    const baseURL = effectiveBaseURL
     const model = protocolTestModel?.id
     if (baseURL === '') {
       setError(t('config.baseUrlRequired'))
@@ -1276,7 +1283,7 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardCh
 
   const probeAllModelProtocols = async () => {
     if (busy !== null) return
-    const baseURL = stringField(draft, 'baseURL').trim()
+    const baseURL = effectiveBaseURL
     const modelIds = models.flatMap(model => typeof model.id === 'string' && model.id.trim() !== '' ? [model.id.trim()] : [])
     if (baseURL === '') {
       setError(t('config.baseUrlRequired'))
@@ -1312,16 +1319,19 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardCh
       setModelProtocolResults(results)
       const completionsOnly = results.filter(result => result.classification === 'completions-only').length
       const anthropicOnly = results.filter(result => result.classification === 'anthropic-only').length
+      const googleOnly = results.filter(result => result.classification === 'google-only').length
       const unsupported = results.filter(result => result.classification === 'unsupported').length
       const authenticationFailure = results.some(result =>
         result.responses.failure === 'authentication'
         || result.completions.failure === 'authentication'
-        || result.anthropic?.failure === 'authentication',
+        || result.anthropic?.failure === 'authentication'
+        || result.google?.failure === 'authentication',
       )
       setFeedback(t(authenticationFailure ? 'config.protocolScanAuthentication' : 'config.protocolScanDone', {
         count: results.length,
         completionsOnly,
         anthropicOnly,
+        googleOnly,
         unsupported,
       }))
     } catch (cause) {
@@ -1349,6 +1359,15 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardCh
     setProtocolResults(null)
     setApiKeyValidation(null)
     setFeedback(t('config.protocolWholeAnthropicApplied'))
+  }
+
+  const applyWholeRouteGoogle = () => {
+    const profile: Record<string, unknown> = { ...materializeProviderModels(draft, models), api: 'google-generative-ai' }
+    const sanitized = sanitizeProviderCompatForProtocol(profile, 'google-generative-ai').profile
+    setDraft(sanitized)
+    setProtocolResults(null)
+    setApiKeyValidation(null)
+    setFeedback(t('config.protocolWholeGoogleApplied'))
   }
 
   const splitProtocols = async () => {
@@ -1465,8 +1484,8 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardCh
 
   const validateApiKey = async () => {
     if (busy !== null) return
-    const baseURL = stringField(draft, 'baseURL').trim()
-    const apiProtocol = stringField(draft, 'api').trim()
+    const baseURL = effectiveBaseURL
+    const apiProtocol = effectiveProtocol
     if (baseURL === '') {
       setError(t('config.baseUrlRequired'))
       return
@@ -1515,9 +1534,10 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardCh
       const requests: Parameters<typeof validateProviderApiKeys>[0]['providers'] = []
       for (const id of providerIds) {
         const profile = profiles[id] ?? {}
+        const tpl = catalogTemplateOf(id)
         const displayName = stringField(profile, 'displayName') || id
-        const baseURL = stringField(profile, 'baseURL').trim()
-        const apiProtocol = stringField(profile, 'api')
+        const baseURL = stringField(profile, 'baseURL').trim() || tpl?.baseURL || ''
+        const apiProtocol = stringField(profile, 'api').trim() || tpl?.api || ''
         const ref = stringField(profile, 'apiKeyEnv') || deriveCredentialRef(id)
         const model = firstConfiguredModelId(profile)
         let localMessage = ''
@@ -1973,13 +1993,14 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardCh
                         type="button"
                         role="radio"
                         aria-checked={protocol === ''}
-                        className={`dmp-protocol-card${protocol === '' ? ' is-active' : ''}`}
+                        className={`dmp-protocol-card is-catalog-default${protocol === '' ? ' is-active' : ''}`}
                         disabled={readOnly}
                         onClick={() => switchProtocol('')}
                       >
                         <span className="dmp-protocol-card-head">
                           <Icon name="providers" size={14} />
                           <strong>{t('config.protocolCatalogDefault')}</strong>
+                          {protocol === '' && <Icon name="check" size={13} className="dmp-protocol-card-check" />}
                         </span>
                         <code>DSH built-in</code>
                       </button>
@@ -2026,10 +2047,11 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardCh
                 </div>
                 <label className="dmp-field dmp-span-2">
                   <span>{t('config.baseUrl')}</span>
-                  <input className="is-mono" value={stringField(draft, 'baseURL')} disabled={readOnly} onChange={event => updateProfileString('baseURL', event.currentTarget.value)} placeholder={isCatalogDraft ? t('config.protocolCatalogDefault') : 'https://api.example.com/v1'} spellCheck={false} />
+                  <input className="is-mono" value={stringField(draft, 'baseURL')} disabled={readOnly} onChange={event => updateProfileString('baseURL', event.currentTarget.value)} placeholder={isCatalogDraft ? t('config.protocolCatalogDefault') : protocol === 'google-generative-ai' ? 'https://generativelanguage.googleapis.com/v1beta' : 'https://api.example.com/v1'} spellCheck={false} />
                 </label>
-                <p className="dmp-note dmp-span-2">{t('config.protocolNote')}</p>
+                {protocol !== 'anthropic-messages' && protocol !== 'google-generative-ai' && <p className="dmp-note dmp-span-2">{t('config.protocolNote')}</p>}
                 {protocol === 'anthropic-messages' && <p className="dmp-note dmp-span-2">{t('config.anthropicProtocolNote')}</p>}
+                {protocol === 'google-generative-ai' && <p className="dmp-note dmp-span-2">{t('config.googleGenAiProtocolNote')}</p>}
                 <label className="dmp-field">
                   <span>{t('config.providerDefaultInput')}</span>
                   <select value={inputMode(draft, 'defaultInput')} disabled={readOnly} onChange={event => setDraft(current => setInputMode(current, event.currentTarget.value as ReturnType<typeof inputMode>, 'defaultInput'))}>
@@ -2123,6 +2145,7 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardCh
                       {protocolSplitPreview !== null && <button type="button" className="dmp-btn is-primary" disabled={busy !== null} onClick={() => void splitProtocols()}>{busy === 'protocol-split' ? t('config.protocolSplitting') : t('config.protocolSplit')}</button>}
                       {modelProtocolSummary.completionsOnly === modelProtocolResults.length && <button type="button" className="dmp-btn" disabled={busy !== null} onClick={applyWholeRouteCompletions}>{t('config.protocolWholeCompletions')}</button>}
                       {modelProtocolSummary.anthropicOnly === modelProtocolResults.length && <button type="button" className="dmp-btn" disabled={busy !== null} onClick={applyWholeRouteAnthropic}>{t('config.protocolWholeAnthropic')}</button>}
+                      {modelProtocolSummary.googleOnly === modelProtocolResults.length && <button type="button" className="dmp-btn" disabled={busy !== null} onClick={applyWholeRouteGoogle}>{t('config.protocolWholeGoogle')}</button>}
                     </div>
                   </div>
                   {protocolSplitPreview !== null && <p className="dmp-note">{t('config.protocolSplitPreview', {
@@ -2138,6 +2161,7 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardCh
                           <em className={`dmp-pill ${result.responses.available ? 'is-free' : 'is-muted'}`}>Resp {result.responses.available ? '✓' : '✗'}</em>
                           <em className={`dmp-pill ${result.completions.available ? 'is-free' : 'is-muted'}`}>ChatC {result.completions.available ? '✓' : '✗'}</em>
                           {result.anthropic !== undefined && <em className={`dmp-pill ${result.anthropic.available ? 'is-free' : 'is-muted'}`}>Ath {result.anthropic.available ? '✓' : '✗'}</em>}
+                          {result.google !== undefined && <em className={`dmp-pill ${result.google.available ? 'is-free' : 'is-muted'}`}>GenAI {result.google.available ? '✓' : '✗'}</em>}
                         </span>
                       </div>
                     ))}
@@ -2759,6 +2783,8 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardCh
                     </label>
                   ))}
                 </div>
+              ) : protocol === 'google-generative-ai' ? (
+                <p className="dmp-note">{t('config.compatGoogleGenAiNote')}</p>
               ) : <p className="dmp-note">{t('config.compatNone')}</p>}
             </details>
           </Modal>

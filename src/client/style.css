@@ -2447,10 +2447,10 @@ body[data-dsh-claude-style] .dmp-modal-overlay {
   background: var(--dmp-danger-soft);
 }
 
-/* 3-way protocol selector cards & sibling branch chips */
+/* 4-way protocol selector cards & sibling branch chips */
 .dmp-protocol-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(156px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(148px, 1fr));
   gap: 8px;
 }
 
@@ -2458,7 +2458,9 @@ body[data-dsh-claude-style] .dmp-modal-overlay {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+  justify-content: space-between;
   gap: 4px;
+  min-width: 0;
   padding: 9px 11px;
   border: 1px solid var(--dmp-line-strong);
   border-radius: 10px;
@@ -2467,6 +2469,18 @@ body[data-dsh-claude-style] .dmp-modal-overlay {
   text-align: left;
   cursor: pointer;
   transition: border-color 0.12s ease, background-color 0.12s ease, box-shadow 0.12s ease, transform 0.08s ease;
+}
+
+.dmp-protocol-card.is-catalog-default {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.dmp-protocol-card.is-catalog-default > .dmp-protocol-card-head {
+  width: auto;
 }
 
 .dmp-protocol-card:hover:not(:disabled) {
@@ -2510,6 +2524,10 @@ body[data-dsh-claude-style] .dmp-modal-overlay {
 }
 
 .dmp-protocol-card > code {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--dmp-fg-3);
   font-family: var(--dmp-mono);
   font-size: 11px;
@@ -2575,6 +2593,11 @@ body[data-dsh-claude-style] .dmp-modal-overlay {
 .dmp-proto-tag.is-anthropic-messages {
   background: color-mix(in srgb, #d97757 16%, transparent);
   color: color-mix(in srgb, #d97757 66%, var(--dmp-fg));
+}
+
+.dmp-proto-tag.is-google-generative-ai {
+  background: color-mix(in srgb, #2563eb 15%, transparent);
+  color: color-mix(in srgb, #2563eb 64%, var(--dmp-fg));
 }
 
 .dmp-batch-row-title {

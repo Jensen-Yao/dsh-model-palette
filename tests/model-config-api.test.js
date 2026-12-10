@@ -498,4 +498,81 @@ describe('model configuration credential API', () => {
       globalThis.fetch = originalFetch
     }
   })
+
+  it('probes and validates Google GenAI with x-goog-api-key and parses Gemini error arrays', async () => {
+    const originalFetch = globalThis.fetch
+    const calls = []
+    globalThis.fetch = vi.fn(async (url, init) => {
+      calls.push({ url, init })
+      if (url.includes(':streamGenerateContent?alt=sse')) {
+        if (init.headers['x-goog-api-key'] === 'bad-gemini-key') {
+          return new Response(JSON.stringify([{ error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT' } }]), {
+            status: 400,
+            headers: { 'content-type': 'application/json' },
+          })
+        }
+        return new Response('data: {"candidates":[]}\n\n', { status: 200, headers: { 'content-type': 'text/event-stream' } })
+      }
+      return new Response(JSON.stringify({ error: { message: 'unsupported' } }), { status: 404, headers: { 'content-type': 'application/json' } })
+    })
+    try {
+      const probe = await invoke(createModelConfigApiHandler({ credentials: {
+        resolve: vi.fn(async () => ({ value: 'gemini-secret' })),
+      } }), {
+        baseURL: 'https://generativelanguage.googleapis.com/v1beta',
+        credentialRef: 'GEMINI_API_KEY',
+        model: 'gemini-3.1-pro',
+        protocols: ['openai-responses', 'openai-completions', 'anthropic-messages', 'google-generative-ai'],
+      }, { url: '/model-palette/api/config/protocols/probe' })
+
+      expect(probe.status).toBe(200)
+      expect(probe.body.value.results).toEqual([
+        expect.objectContaining({ protocol: 'openai-responses', available: false, httpStatus: 404 }),
+        expect.objectContaining({ protocol: 'openai-completions', available: false, httpStatus: 404 }),
+        expect.objectContaining({ protocol: 'anthropic-messages', available: false, httpStatus: 404 }),
+        expect.objectContaining({ protocol: 'google-generative-ai', available: true, latencyMs: expect.any(Number) }),
+      ])
+      const googleCall = calls.find(c => c.url.includes(':streamGenerateContent'))
+      expect(googleCall?.url).toBe('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-pro:streamGenerateContent?alt=sse')
+      expect(googleCall?.init.headers['x-goog-api-key']).toBe('gemini-secret')
+      expect(JSON.parse(googleCall?.init.body)).toMatchObject({
+        contents: [{ role: 'user', parts: [{ text: expect.any(String) }] }],
+        generationConfig: { maxOutputTokens: 16 },
+      })
+
+      const scan = await invoke(createModelConfigApiHandler({ credentials: {
+        resolve: vi.fn(async () => ({ value: 'gemini-secret' })),
+      } }), {
+        baseURL: 'https://generativelanguage.googleapis.com/v1beta',
+        credentialRef: 'GEMINI_API_KEY',
+        models: ['models/gemini-3.6-flash'],
+        protocols: ['openai-responses', 'openai-completions', 'anthropic-messages', 'google-generative-ai'],
+      }, { url: '/model-palette/api/config/protocols/probe' })
+      expect(scan.status).toBe(200)
+      expect(scan.body.value.results[0]).toMatchObject({
+        model: 'models/gemini-3.6-flash',
+        classification: 'google-only',
+        google: expect.objectContaining({ protocol: 'google-generative-ai', available: true }),
+      })
+      expect(calls.some(c => c.url === 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:streamGenerateContent?alt=sse')).toBe(true)
+
+      const invalidKey = await invoke(createModelConfigApiHandler({ credentials: {
+        resolve: vi.fn(async () => ({ value: 'bad-gemini-key', source: 'file' })),
+      } }), {
+        baseURL: 'https://generativelanguage.googleapis.com/v1beta',
+        credentialRef: 'GEMINI_API_KEY',
+        protocol: 'google-generative-ai',
+        model: 'gemini-3.1-pro',
+      }, { url: '/model-palette/api/config/credentials/validate' })
+      expect(invalidKey.status).toBe(200)
+      expect(invalidKey.body.value).toMatchObject({
+        protocol: 'google-generative-ai',
+        status: 'invalid',
+        httpStatus: 400,
+        message: 'HTTP 400: API key not valid. Please pass a valid API key.',
+      })
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
 })

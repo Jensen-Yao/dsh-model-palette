@@ -562,10 +562,14 @@ const ANTHROPIC_COMPAT_FIELDS = new Set([
   'supportsStrictTools',
 ])
 
+/** Google GenAI (`google-generative-ai`) declares no pi-ai compat switches; switching to it strips any prior protocol's compat keys. */
+const GOOGLE_GENAI_COMPAT_FIELDS = new Set<string>()
+
 export function allowedCompatFieldsForProtocol(api: string): ReadonlySet<string> | undefined {
   if (api === 'openai-completions') return COMPLETIONS_COMPAT_FIELDS
   if (api === 'openai-responses') return RESPONSES_COMPAT_FIELDS
   if (api === 'anthropic-messages') return ANTHROPIC_COMPAT_FIELDS
+  if (api === 'google-generative-ai') return GOOGLE_GENAI_COMPAT_FIELDS
   return undefined
 }
 
@@ -603,19 +607,20 @@ export function sanitizeProviderCompatForProtocol(
   return { profile: next, stripped }
 }
 
-const PROTOCOL_SUFFIX: Record<'openai-responses' | 'openai-completions' | 'anthropic-messages', string> = {
+const PROTOCOL_SUFFIX: Record<'openai-responses' | 'openai-completions' | 'anthropic-messages' | 'google-generative-ai', string> = {
   'openai-responses': 'responses',
   'openai-completions': 'completions',
   'anthropic-messages': 'anthropic',
+  'google-generative-ai': 'google',
 }
 
-/** Allocate a collision-safe branch id for any target protocol (-responses / -completions / -anthropic). */
+/** Allocate a collision-safe branch id for any target protocol (-responses / -completions / -anthropic / -google). */
 export function nextProtocolRouteId(
   sourceId: string,
-  targetProtocol: 'openai-responses' | 'openai-completions' | 'anthropic-messages',
+  targetProtocol: 'openai-responses' | 'openai-completions' | 'anthropic-messages' | 'google-generative-ai',
   existingIds: readonly string[],
 ): string {
-  const stem = (sourceId || 'provider').replace(/-(?:responses|completions|anthropic)$/u, '') || (sourceId || 'provider')
+  const stem = (sourceId || 'provider').replace(/-(?:responses|completions|anthropic|google|genai)$/u, '') || (sourceId || 'provider')
   const base = `${stem}-${PROTOCOL_SUFFIX[targetProtocol]}`
   const existing = new Set(existingIds)
   if (!existing.has(base)) return base

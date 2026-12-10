@@ -11,7 +11,7 @@ const DIAGNOSTIC_LENGTH_LIMIT = 240
 const CLOUDFLARE_BLOCK_PATTERN = /(?:Attention Required!\s*\|\s*Cloudflare|cdn-cgi\/styles\/cf\.errors\.css|cf-error-details)/iu
 const CREDENTIAL_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/
 const PROTOCOLS = ['openai-completions', 'openai-responses']
-const API_KEY_PROTOCOLS = ['openai-completions', 'openai-responses', 'anthropic-messages']
+const API_KEY_PROTOCOLS = ['openai-completions', 'openai-responses', 'anthropic-messages', 'google-generative-ai']
 
 /** Register the loopback-only credential reveal route used by the configuration panel. */
 export function registerModelConfigApi(ctx) {
@@ -159,10 +159,11 @@ async function probeProtocols(ctx, req, res) {
     if (apiKey === undefined) throw new Error(`credential ${ref} is not configured`)
     if (models !== undefined) {
       const includeAnthropic = requestedProtocols.includes('anthropic-messages')
+      const includeGoogle = requestedProtocols.includes('google-generative-ai')
       const results = []
       for (let offset = 0; offset < models.length; offset += PROTOCOL_PROBE_CONCURRENCY) {
         results.push(...await Promise.all(models.slice(offset, offset + PROTOCOL_PROBE_CONCURRENCY)
-          .map(model => probeModelProtocols(baseURL, model, apiKey, includeAnthropic))))
+          .map(model => probeModelProtocols(baseURL, model, apiKey, includeAnthropic, includeGoogle))))
       }
       writeJson(res, 200, { ok: true, value: { results } })
       return
@@ -174,25 +175,28 @@ async function probeProtocols(ctx, req, res) {
   }
 }
 
-async function probeModelProtocols(baseURL, model, apiKey, includeAnthropic = false) {
-  const probes = [
+async function probeModelProtocols(baseURL, model, apiKey, includeAnthropic = false, includeGoogle = false) {
+  const [completions, responses, anthropic, google] = await Promise.all([
     probeProtocol(baseURL, model, apiKey, 'openai-completions'),
     probeProtocol(baseURL, model, apiKey, 'openai-responses'),
-    ...(includeAnthropic ? [probeProtocol(baseURL, model, apiKey, 'anthropic-messages')] : []),
-  ]
-  const [completions, responses, anthropic] = await Promise.all(probes)
+    includeAnthropic ? probeProtocol(baseURL, model, apiKey, 'anthropic-messages') : Promise.resolve(undefined),
+    includeGoogle ? probeProtocol(baseURL, model, apiKey, 'google-generative-ai') : Promise.resolve(undefined),
+  ])
   const classification = responses.available
     ? completions.available ? 'both' : 'responses-preferred'
     : completions.available
       ? 'completions-only'
       : anthropic?.available === true
         ? 'anthropic-only'
-        : 'unsupported'
+        : google?.available === true
+          ? 'google-only'
+          : 'unsupported'
   return {
     model,
     responses,
     completions,
     ...(anthropic === undefined ? {} : { anthropic }),
+    ...(google === undefined ? {} : { google }),
     classification,
   }
 }
@@ -301,6 +305,12 @@ function anthropicMessagesPath(baseURL) {
   return /\/v1$/iu.test(normalized) ? '/messages' : '/v1/messages'
 }
 
+function googleGenAiStreamPath(model) {
+  const resource = /^(?:models|tunedModels)\//u.test(model) ? model : `models/${model}`
+  const encoded = resource.split('/').map(segment => encodeURIComponent(segment)).join('/')
+  return `/${encoded}:streamGenerateContent?alt=sse`
+}
+
 function protocolRequestSpec(baseURL, protocol, model) {
   if (protocol === 'openai-completions') {
     return {
@@ -312,6 +322,15 @@ function protocolRequestSpec(baseURL, protocol, model) {
     return {
       path: '/responses',
       body: { model, input: 'Reply only with OK.', max_output_tokens: PROBE_MAX_OUTPUT_TOKENS, stream: true },
+    }
+  }
+  if (protocol === 'google-generative-ai') {
+    return {
+      path: googleGenAiStreamPath(model),
+      body: {
+        contents: [{ role: 'user', parts: [{ text: 'Reply only with OK.' }] }],
+        generationConfig: { maxOutputTokens: PROBE_MAX_OUTPUT_TOKENS },
+      },
     }
   }
   return {
@@ -331,7 +350,10 @@ async function probeProtocol(baseURL, model, apiKey, protocol) {
       signal: AbortSignal.timeout(15_000),
     })
     const latencyMs = Math.max(0, Date.now() - started)
-    if (response.ok) return { protocol, available: true, latencyMs }
+    if (response.ok) {
+      void response.body?.cancel?.()
+      return { protocol, available: true, latencyMs }
+    }
     const error = await responseMessage(response, apiKey)
     return {
       protocol,
@@ -383,6 +405,7 @@ async function validateModelRequest(baseURL, protocol, model, apiKey) {
       signal: AbortSignal.timeout(15_000),
     })
     const latencyMs = Math.max(0, Date.now() - started)
+    if (response.ok) void response.body?.cancel?.()
     const message = response.ok
       ? `HTTP ${response.status}: minimal model request succeeded`
       : await responseMessage(response, apiKey)
@@ -396,7 +419,9 @@ async function validateModelRequest(baseURL, protocol, model, apiKey) {
 function headersForProtocol(apiKey, protocol, includeContentType = false) {
   const headers = protocol === 'anthropic-messages'
     ? { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', accept: 'application/json' }
-    : { authorization: `Bearer ${apiKey}`, accept: 'application/json' }
+    : protocol === 'google-generative-ai'
+      ? { 'x-goog-api-key': apiKey, accept: 'application/json' }
+      : { authorization: `Bearer ${apiKey}`, accept: 'application/json' }
   if (includeContentType) headers['content-type'] = 'application/json'
   return headers
 }
@@ -417,7 +442,7 @@ function classifyProtocolFailure(status, message) {
 }
 
 function isAuthenticationFailure(message) {
-  return /(?:api[\s_-]*key|token|credential).*(?:invalid|incorrect|unauthori[sz]ed|expired|revoked)|(?:invalid|incorrect|unauthori[sz]ed|expired|revoked).*(?:api[\s_-]*key|token|credential)|(?:missing|absent).*(?:authentication|authorization)|(?:authentication|authorization).*(?:missing|absent)/iu.test(message)
+  return /API_KEY_INVALID|(?:api[\s_-]*key|token|credential).*(?:invalid|not\s+valid|incorrect|unauthori[sz]ed|expired|revoked)|(?:invalid|not\s+valid|incorrect|unauthori[sz]ed|expired|revoked).*(?:api[\s_-]*key|token|credential)|(?:missing|absent).*(?:authentication|authorization)|(?:authentication|authorization).*(?:missing|absent)/iu.test(message)
 }
 
 function validationResult(protocol, model, status, checkedBy, httpStatus, message) {
@@ -450,10 +475,11 @@ function responseDetail(text) {
       return value
     }
   }
-  if (value !== null && typeof value === 'object') {
-    if (value.error !== null && typeof value.error === 'object' && typeof value.error.message === 'string') return value.error.message
-    if (typeof value.error === 'string') return value.error
-    if (typeof value.message === 'string') return value.message
+  const record = Array.isArray(value) && value.length > 0 ? value[0] : value
+  if (record !== null && typeof record === 'object') {
+    if (record.error !== null && typeof record.error === 'object' && typeof record.error.message === 'string') return record.error.message
+    if (typeof record.error === 'string') return record.error
+    if (typeof record.message === 'string') return record.message
   }
   return typeof value === 'string' ? value : text
 }
@@ -550,7 +576,7 @@ function requireProtocol(value) {
 
 function requireProbeProtocols(value) {
   if (!Array.isArray(value) || value.length === 0 || value.length > API_KEY_PROTOCOLS.length) {
-    throw new Error('protocols must list one to three supported protocols')
+    throw new Error('protocols must list one to four supported protocols')
   }
   const unique = [...new Set(value.map(requireProtocol))]
   return unique

@@ -62,6 +62,13 @@ const catalog: FixtureProvider[] = [
     ],
   },
   {
+    id: 'gemini-direct', name: 'Google GenAI', api: 'google-generative-ai', baseURL: 'https://generativelanguage.googleapis.com/v1beta', apiKeyEnv: 'GEMINI_API_KEY',
+    models: [
+      model('gemini-3.1-pro', { reasoning: efforts('low', 'medium', 'high') }),
+      model('gemini-3.6-flash', { reasoning: efforts('minimal', 'low', 'medium', 'high') }),
+    ],
+  },
+  {
     id: 'openrouter-free', name: { zh: 'OpenRouter 免费', en: 'OpenRouter Free' }, api: 'openai-completions', baseURL: 'https://openrouter.ai/api/v1', apiKeyEnv: 'OPENROUTER_API_KEY',
     models: [
       model('anthropic/claude-sonnet-5'),
@@ -324,19 +331,22 @@ export function installFetchMocks(): void {
       if (Array.isArray(body.models)) {
         return Response.json({ ok: true, value: { results: body.models.map((id, idx) => ({
           model: id,
-          responses: { protocol: 'openai-responses', available: idx % 3 !== 2, latencyMs: 142 },
-          completions: { protocol: 'openai-completions', available: idx % 3 !== 1, latencyMs: 118 },
-          anthropic: { protocol: 'anthropic-messages', available: idx % 3 === 2 || /claude/iu.test(id), latencyMs: 165 },
-          classification: idx % 3 === 0 ? 'both' : idx % 3 === 1 ? 'responses-preferred' : 'anthropic-only',
+          responses: { protocol: 'openai-responses', available: idx % 4 === 0 || idx % 4 === 1, latencyMs: 142 },
+          completions: { protocol: 'openai-completions', available: idx % 4 === 0, latencyMs: 118 },
+          anthropic: { protocol: 'anthropic-messages', available: idx % 4 === 2 || /claude/iu.test(id), latencyMs: 165 },
+          google: { protocol: 'google-generative-ai', available: idx % 4 === 3 || /gemini/iu.test(id), latencyMs: 129 },
+          classification: idx % 4 === 0 ? 'both' : idx % 4 === 1 ? 'responses-preferred' : idx % 4 === 2 ? 'anthropic-only' : 'google-only',
         })) } })
       }
-      const list = body.protocols ?? ['openai-responses', 'openai-completions', 'anthropic-messages']
+      const list = body.protocols ?? ['openai-responses', 'openai-completions', 'anthropic-messages', 'google-generative-ai']
       return Response.json({ ok: true, value: { results: list.map(protocol => (
         protocol === 'openai-completions'
           ? { protocol, available: true, latencyMs: 112 }
           : protocol === 'openai-responses'
             ? { protocol, available: true, latencyMs: 138 }
-            : { protocol, available: true, latencyMs: 154 }
+            : protocol === 'anthropic-messages'
+              ? { protocol, available: true, latencyMs: 154 }
+              : { protocol, available: true, latencyMs: 124 }
       )) } })
     }
     if (url.endsWith('/models/resolve')) {

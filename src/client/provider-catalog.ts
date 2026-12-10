@@ -20,7 +20,7 @@ export interface ProviderTemplate {
   /** Custom templates: where the route points. Catalog templates: the installed catalog's own endpoint. */
   baseURL?: string
   /** Wire protocol of the route; a catalog template without one mixes protocols. */
-  api?: 'openai-completions' | 'openai-responses' | 'anthropic-messages'
+  api?: 'openai-completions' | 'openai-responses' | 'anthropic-messages' | 'google-generative-ai'
   credentialRef?: string
   /** Model count in the installed DSH catalog (pi-ai 1.6.1), when it ships the provider. */
   models?: number
@@ -36,6 +36,7 @@ export const CUSTOM_TEMPLATES: ProviderTemplate[] = [
   { id: 'openai-compatible', displayName: 'OpenAI Compatible', category: 'custom', icon: 'completions', baseURL: 'https://api.example.com/v1', api: 'openai-completions', hint: '/v1/chat/completions · openai-completions' },
   { id: 'anthropic-compatible', displayName: 'Anthropic Compatible', category: 'custom', icon: 'anthropiccompat', baseURL: 'https://api.example.com/v1', api: 'anthropic-messages', hint: '/v1/messages · anthropic-messages' },
   { id: 'openai-responses', displayName: 'OpenAI Responses', category: 'custom', icon: 'responses', baseURL: 'https://api.example.com/v1', api: 'openai-responses', hint: 'Responses API · openai-responses' },
+  { id: 'google-genai', displayName: 'Google GenAI', category: 'custom', icon: 'google', baseURL: 'https://generativelanguage.googleapis.com/v1beta', api: 'google-generative-ai', credentialRef: 'GEMINI_API_KEY', hint: '/v1beta/models · google-generative-ai' },
   { id: 'openrouter-free', displayName: 'OpenRouter Free（仅免费）', category: 'custom', icon: 'openrouter', baseURL: 'https://openrouter.ai/api/v1', api: 'openai-completions', credentialRef: 'OPENROUTER_API_KEY', hint: '启动时自动同步 :free 模型' },
 ]
 
@@ -61,7 +62,7 @@ export const CATALOG_TEMPLATES: ProviderTemplate[] = [
   { id: 'anthropic', displayName: 'Anthropic', category: 'api-key', icon: 'anthropic', credentialRef: 'ANTHROPIC_API_KEY', models: 18, baseURL: 'https://api.anthropic.com', api: 'anthropic-messages', catalog: true },
   { id: 'deepseek', displayName: 'DeepSeek', category: 'api-key', icon: 'deepseek', credentialRef: 'DEEPSEEK_API_KEY', models: 2, baseURL: 'https://api.deepseek.com', api: 'openai-completions', catalog: true },
   { id: 'openrouter', displayName: 'OpenRouter', category: 'api-key', icon: 'openrouter', credentialRef: 'OPENROUTER_API_KEY', models: 412, catalog: true },
-  { id: 'google', displayName: 'Google', category: 'api-key', icon: 'google', credentialRef: 'GEMINI_API_KEY', models: 24, catalog: true },
+  { id: 'google', displayName: 'Google', category: 'api-key', icon: 'google', credentialRef: 'GEMINI_API_KEY', models: 24, baseURL: 'https://generativelanguage.googleapis.com/v1beta', api: 'google-generative-ai', catalog: true },
   { id: 'google-vertex', displayName: 'Google Vertex AI', category: 'api-key', icon: 'google', models: 17, hint: '内置目录 · 需配置项目与凭据', catalog: true },
   { id: 'amazon-bedrock', displayName: 'Amazon Bedrock', category: 'api-key', icon: 'bedrock', models: 208, hint: '内置目录 · 需 AWS 凭据', catalog: true },
   { id: 'azure-openai-responses', displayName: 'Azure OpenAI', category: 'api-key', icon: 'azure', credentialRef: 'AZURE_OPENAI_API_KEY', models: 38, hint: '内置目录 · 需资源与部署名', catalog: true },
@@ -265,18 +266,20 @@ export function providerRouteGroups<T extends ProviderRouteCard>(routes: readonl
 }
 
 /** Return the short protocol label shown in provider headings. */
-export function providerProtocolLabel(protocol: string): 'Responses' | 'Chat' | 'Messages' | string {
+export function providerProtocolLabel(protocol: string): 'Responses' | 'Chat' | 'Messages' | 'GenAI' | string {
   if (protocol === 'openai-responses') return 'Responses'
   if (protocol === 'openai-completions') return 'Chat'
   if (protocol === 'anthropic-messages') return 'Messages'
+  if (protocol === 'google-generative-ai') return 'GenAI'
   return protocol
 }
 
 /** Return the wire path appended to a versioned API base URL. */
-export function providerProtocolEndpoint(protocol: string): '/chat/completions' | '/responses' | '/messages' | string {
+export function providerProtocolEndpoint(protocol: string): '/chat/completions' | '/responses' | '/messages' | '/models/:streamGenerateContent' | string {
   if (protocol === 'openai-completions') return '/chat/completions'
   if (protocol === 'openai-responses') return '/responses'
   if (protocol === 'anthropic-messages') return '/messages'
+  if (protocol === 'google-generative-ai') return '/models/:streamGenerateContent'
   return protocol
 }
 

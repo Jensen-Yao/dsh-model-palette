@@ -6,7 +6,7 @@
   <p>
     <a href="https://github.com/Jensen-Yao/dsh-model-palette/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
     <a href="https://github.com/Jensen-Yao/dsh-model-palette/releases"><img src="https://img.shields.io/github/v/release/Jensen-Yao/dsh-model-palette?color=D97757" alt="Latest Release" /></a>
-    <a href="https://github.com/Jensen-Yao/dsh-model-palette/releases/tag/v0.24.0"><img src="https://img.shields.io/badge/version-0.24.0-D97757" alt="v0.24.0" /></a>
+    <a href="https://github.com/Jensen-Yao/dsh-model-palette/releases/tag/v0.24.1"><img src="https://img.shields.io/badge/version-0.24.1-D97757" alt="v0.24.1" /></a>
     <a href="https://jensen-yao.github.io/dsh-model-palette/"><img src="https://img.shields.io/badge/项目主页-Claude%20风格-7A8B6F" alt="项目主页" /></a>
     <a href="https://github.com/Jensen-Yao/dsh-model-palette/blob/main/README.md"><img src="https://img.shields.io/badge/English-Doc-0078ff" alt="English Doc" /></a>
   </p>
@@ -43,7 +43,7 @@
 
 项目展示页：[jensen-yao.github.io/dsh-model-palette](https://jensen-yao.github.io/dsh-model-palette/)
 
-当前版本：[v0.24.0](https://github.com/Jensen-Yao/dsh-model-palette/releases/tag/v0.24.0)。
+当前版本：[v0.24.1](https://github.com/Jensen-Yao/dsh-model-palette/releases/tag/v0.24.1)。
 
 插件同时桥接 DSH 0.1 原生设置和 DSH 0.2 基于 profile 的 SettingsForms。内置模型预置现为 696 项经厂商核验的条目（v7）。
 
@@ -52,7 +52,7 @@
 - **五个页签**：模型 / 供应商 / 媒体 / 中继 / 快捷，取代原来挤在左侧栏底部的工具入口。
 - **合并重复**：同一模型在多个供应商的线路合并成一行，右侧显示当前线路和其余可用线路数（如 `Alpha Relay +3`），点开线路菜单还能对比每条线路的上下文与最大输出容量，选定后自动记住。列表按厂商分组并可折叠；模型名自动转成易读形式（`claude-sonnet-5` → Claude Sonnet 5），非对话模型带「图像 / 视频 / 音频 / 向量 / 重排」标签。
 - **从模型直达配置**：选中某个供应商后，列表头部的「配置供应商」直接跳到该供应商的表单，表单出现在右侧首屏，不用再滚动寻找。
-- **供应商配置改为两栏**：左栏为每家供应商展示品牌图标或彩色首字母徽章、`Resp` / `ChatC` / `Ath` 协议徽标、搜索、待配密钥 / 免费同步筛选与实时密钥状态圆点；右栏提供「连接 / 模型 / 高级」三个页签，内置 **OpenAI Responses / Chat Completions / Anthropic Messages** 三协议可视化选择卡片（切换时自动清理不兼容 `compat`）、一键派生同端点协议分支、三协议实时探测与毫秒延迟显示、等宽技术字段以及 `Ctrl+S` 快捷保存。为已有供应商添加第二个密钥时自动编号（如 `deepseek-2` / `DEEPSEEK_2_API_KEY`），内置目录模板可免填地址直接保存，模型编辑弹窗支持输入即搜的预置候选项与全三协议兼容项编辑。
+- **供应商配置改为两栏**：左栏为每家供应商展示品牌图标或彩色首字母徽章、`Resp` / `ChatC` / `Ath` / `GenAI` 四协议徽标、搜索、待配密钥 / 免费同步筛选与实时密钥状态圆点；右栏提供「连接 / 模型 / 高级」三个页签，内置 **OpenAI Responses / Chat Completions / Anthropic Messages / Google GenAI** 四协议可视化选择卡片（切换时自动清理不兼容 `compat`）、一键派生同端点协议分支、四协议实时探测与毫秒延迟显示、等宽技术字段以及 `Ctrl+S` 快捷保存。为已有供应商添加第二个密钥时自动编号（如 `deepseek-2` / `google-2`），内置目录模板可免填地址直接保存与验证，模型编辑弹窗支持输入即搜的预置候选项与全协议兼容项编辑。
 - **推理档位**：输入区的档位胶囊显示档位文字，点击后在正下方展开带标签与递增柱状指示的滑块式控件，贴近窗口底部时自动翻到上方；只列出模型声明过的档位。
 - **全宿主主题 WCAG AA 对比度适配**：颜色全部由 DSH 的 `--dsw-*` 主题令牌派生，同时适配原生 DSH 明暗主题与 `dsh-claude-style` 皮肤，修复原生皮肤下主按钮白字白底/黑字黑底、边框透明和次要文字过淡等问题。
 - **媒体与快捷方案**：图像生成支持 OpenRouter、Pollinations（免登录）和 Agnes（免费），视频生成与任务查询支持 OpenRouter 和 Agnes；快捷方案页可保存当前搭配，并集中改名、更新、排序和删除。
@@ -226,7 +226,7 @@ freeModels:
 ### 安装
 
 ```sh
-dsh plugin --profile web add github:Jensen-Yao/dsh-model-palette#v0.24.0
+dsh plugin --profile web add github:Jensen-Yao/dsh-model-palette#v0.24.1
 ```
 
 重启 `dsh web`，然后按下 **<kbd>Alt+M</kbd>**，或点击输入区里的模型触发器。

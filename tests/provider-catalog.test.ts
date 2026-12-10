@@ -29,7 +29,7 @@ describe('provider catalog', () => {
     expect(ids.size).toBe(ALL_TEMPLATES.length)
     for (const template of ALL_TEMPLATES) {
       if (template.api !== undefined) {
-        expect(['openai-completions', 'openai-responses', 'anthropic-messages']).toContain(template.api)
+        expect(['openai-completions', 'openai-responses', 'anthropic-messages', 'google-generative-ai']).toContain(template.api)
       }
     }
   })
@@ -87,6 +87,11 @@ describe('provider catalog', () => {
         { id: 'deepseek-reasoner' },
       ],
     })
+    expect(materializeCatalogRoute(catalogTemplateOf('google'), [{ id: 'gemini-3.1-pro', name: 'Gemini 3.1 Pro' }])).toEqual({
+      api: 'google-generative-ai',
+      baseURL: 'https://generativelanguage.googleapis.com/v1beta',
+      models: [{ id: 'gemini-3.1-pro', name: 'Gemini 3.1 Pro' }],
+    })
     // Mixed-protocol catalogs and custom templates cannot be auto-materialized.
     expect(materializeCatalogRoute(catalogTemplateOf('openrouter'), [])).toBeUndefined()
     expect(materializeCatalogRoute(CUSTOM_TEMPLATES[0], [])).toBeUndefined()
@@ -118,9 +123,11 @@ describe('configured provider route groups', () => {
     expect(providerProtocolLabel('openai-responses')).toBe('Responses')
     expect(providerProtocolLabel('openai-completions')).toBe('Chat')
     expect(providerProtocolLabel('anthropic-messages')).toBe('Messages')
+    expect(providerProtocolLabel('google-generative-ai')).toBe('GenAI')
     expect(providerProtocolEndpoint('openai-completions')).toBe('/chat/completions')
     expect(providerProtocolEndpoint('openai-responses')).toBe('/responses')
     expect(providerProtocolEndpoint('anthropic-messages')).toBe('/messages')
+    expect(providerProtocolEndpoint('google-generative-ai')).toBe('/models/:streamGenerateContent')
   })
 })
 
