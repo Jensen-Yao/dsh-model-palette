@@ -454,7 +454,12 @@ export class FreeModelAdapter {
 
   imageRequestPricing(_provider: string, _model: string) { return undefined }
 
-  imageRequestTarget(_provider: string, _model: string, image: unknown) { return image }
+  imageRequestTarget(_provider: string, _model: string, image: unknown) {
+    if (isRecord(image) && typeof image.width === 'number' && typeof image.height === 'number' && typeof image.bytes === 'number') {
+      return { width: image.width, height: image.height, maxImageBytes: image.bytes, imageTargetBytes: image.bytes }
+    }
+    return image
+  }
 
   async listModels() { return this.runtime.availableEntries().map(entry => ({ provider: FREE_MODEL_PROVIDER_ID, id: entry.id, name: entry.name, inputModalities: entry.input })) }
 

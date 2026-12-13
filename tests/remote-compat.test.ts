@@ -48,4 +48,24 @@ describe('paletteApi', () => {
     })).rejects.toThrow('settings operation 0 value must contain only finite JSON numbers')
     expect(settingsMutate).not.toHaveBeenCalled()
   })
+
+  it('prefers DSH 0.3 remote.models.catalog() when present and falls back to 0.2 session.modelCatalog()', async () => {
+    const modelsCatalog = vi.fn(async () => ({ ok: true, value: { groups: [{ id: 'meta', name: 'Meta', models: [] }] } }))
+    const sessionCatalog = vi.fn(async () => ({ ok: true, value: { groups: [] } }))
+    const api03 = paletteApi({
+      models: { catalog: modelsCatalog },
+      session: { modelCatalog: sessionCatalog },
+    } as never)
+
+    await expect(api03.llm.models({})).resolves.toEqual({
+      result: { ok: true, value: { groups: [{ id: 'meta', name: 'Meta', models: [] }] } },
+    })
+    expect(modelsCatalog).toHaveBeenCalledTimes(1)
+    expect(sessionCatalog).not.toHaveBeenCalled()
+
+    const api03Only = paletteApi({ models: { catalog: modelsCatalog }, session: {} } as never)
+    await expect(api03Only.llm.models({})).resolves.toEqual({
+      result: { ok: true, value: { groups: [{ id: 'meta', name: 'Meta', models: [] }] } },
+    })
+  })
 })

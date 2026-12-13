@@ -18,7 +18,7 @@ import { EffortControl, SeatEffortPopover } from './effort-control.tsx'
 import { Icon, type IconName } from './icons.tsx'
 import { modalLayerDepth } from './modal-stack.ts'
 import { Popover } from './popover.tsx'
-import type { CatalogGroup, ModelChoice, PaletteProps, Selection } from './types.ts'
+import type { CatalogGroup, ModelChoice, PaletteProps, Selection, SelectionOutcome } from './types.ts'
 
 const FAVORITES_KEY = 'dsh-model-palette:favorites:v1'
 const RECENTS_KEY = 'dsh-model-palette:recents:v1'
@@ -318,7 +318,55 @@ function RowItem(props: RowItemProps): JSX.Element {
   )
 }
 
-export function ModelPalette({ locked, available, directory, load, select, api, isLoopback, t }: PaletteProps): JSX.Element {
+interface TeamModeChipProps {
+  useProjection: (key: string) => unknown
+  setTeamMode: (enabled: boolean) => Promise<SelectionOutcome | undefined>
+  disabled: boolean
+  onError: (message: string) => void
+  t: (key: string, params?: Record<string, unknown>) => string
+}
+
+/** Optional DSH 0.3 Agent Team toggle surfaced beside the composer seat when dsh-agent-team is loaded. */
+function TeamModeChip({ useProjection, setTeamMode, disabled, onError, t }: TeamModeChipProps): JSX.Element | null {
+  const mode = useProjection('agentTeam') as { enabled?: boolean } | undefined
+  const modelSelection = useProjection('modelSelection') as { lastUsed?: unknown } | undefined
+  const [pending, setPending] = useState(false)
+  if (mode === undefined || typeof mode.enabled !== 'boolean') return null
+  const enabled = mode.enabled
+  const toggle = async () => {
+    if (disabled || pending) return
+    if (enabled && modelSelection?.lastUsed !== undefined && modelSelection.lastUsed !== null) {
+      if (!window.confirm(t('team.disableConfirm'))) return
+    }
+    setPending(true)
+    try {
+      const outcome = await setTeamMode(!enabled)
+      if (outcome !== undefined && outcome.ok === false) {
+        onError(t('team.failed', { message: outcome.error?.message ?? 'unknown error' }))
+      }
+    } catch (cause) {
+      onError(t('team.failed', { message: messageOf(cause) }))
+    } finally {
+      setPending(false)
+    }
+  }
+  return (
+    <button
+      type="button"
+      className={`dmp-team-chip${enabled ? ' is-on' : ''}`}
+      role="switch"
+      aria-checked={enabled}
+      disabled={disabled || pending}
+      title={`${t('team.label')} · ${t(enabled ? 'team.on' : 'team.off')}`}
+      onClick={() => void toggle()}
+    >
+      <i className="dmp-team-dot" aria-hidden="true" />
+      <span>{t('team.label')}</span>
+    </button>
+  )
+}
+
+export function ModelPalette({ locked, available, directory, load, select, api, isLoopback, useProjection, isRootSession, setTeamMode, t }: PaletteProps): JSX.Element {
   const rawSnapshot = useSyncExternalStore(directory.subscribe, directory.getSnapshot, directory.getSnapshot)
   const [freeLane, setFreeLane] = useState<FreeLaneSnapshot | null>(null)
   // Fetch the keyless lane once the palette can talk to the plugin host, then
@@ -836,6 +884,16 @@ export function ModelPalette({ locked, available, directory, load, select, api, 
           label={t('palette.effort')}
           disabled={selectionDisabled}
           onChange={value => void chooseEffort(value)}
+        />
+      )}
+
+      {!locked && available && isRootSession === true && useProjection !== undefined && setTeamMode !== undefined && (
+        <TeamModeChip
+          useProjection={useProjection}
+          setTeamMode={setTeamMode}
+          disabled={selectionDisabled}
+          onError={setError}
+          t={t}
         />
       )}
 

@@ -93,7 +93,26 @@ export function paletteApi(remote: ClientRemote): PaletteApi {
             : result,
         }
       },
-      models: async () => ({ result: await remote.session.modelCatalog() }),
+      models: async () => {
+        // DSH 0.3.0 moved the global model catalog from remote.session.modelCatalog()
+        // to remote.models.catalog(); keep the 0.2 fallback so older hosts still work.
+        const catalogRemote = (remote as unknown as {
+          models?: { catalog?: () => Promise<RemoteResult<unknown>> }
+          session?: { modelCatalog?: () => Promise<RemoteResult<unknown>> }
+        })
+        if (typeof catalogRemote.models?.catalog === 'function') {
+          return { result: await catalogRemote.models.catalog() }
+        }
+        if (typeof catalogRemote.session?.modelCatalog === 'function') {
+          return { result: await catalogRemote.session.modelCatalog() }
+        }
+        return {
+          result: {
+            ok: false,
+            error: { code: 'UNAVAILABLE', message: 'model catalog remote is unavailable' },
+          } as unknown as RemoteResult<unknown>,
+        }
+      },
     },
   }
 }

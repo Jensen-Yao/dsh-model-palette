@@ -19,8 +19,16 @@ interface ModelDirectoryService {
   directoryFor(sessionId: string): DirectoryHandle
 }
 
+interface SubagentAddress {
+  mode?: string
+}
+
 interface SessionService {
-  subagentAddress(sessionId: string): unknown
+  subagentAddress(sessionId: string): SubagentAddress | undefined
+}
+
+interface AgentTeamsRemote {
+  setEnabled(sessionId: string, enabled: boolean): Promise<SelectionOutcome>
 }
 
 interface SlotRegistrationScope {
@@ -46,7 +54,7 @@ interface ClientContext {
   remote: ClientRemote
   effect(factory: () => () => void, label: string): void
   get(name: 'connection'): ConnectionHandle
-  inject(services: string[], callback: (scope: SlotRegistrationScope) => void): void
+  inject(services: string[], callback: (scope: SlotRegistrationScope & { remote?: ClientRemote; effect?(factory: () => () => void, label: string): void }) => void): void
   slots: {
     inject(name: string, factory: () => () => void, label: string): void
   }
@@ -60,6 +68,12 @@ export const inject = [
 export function apply(ctx: ClientContext): void {
   const connection = ctx.get('connection')
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-model-palette: dictionaries')
+  // Optional DSH 0.3 Agent Team bridge: never blocks hosts without dsh-agent-team.
+  let agentTeams: AgentTeamsRemote | undefined
+  ctx.inject(['remote.agentTeams'], (scope) => {
+    agentTeams = (scope.remote as unknown as { agentTeams?: AgentTeamsRemote } | undefined)?.agentTeams
+    scope.effect?.(() => () => { agentTeams = undefined }, 'dsh-model-palette: agent-team bridge')
+  })
   ctx.inject(['slots', 'modelDirectories', 'sessions'], (scope) => {
     scope.slots.inject(
       'conversation.input.model',
@@ -70,9 +84,13 @@ export function apply(ctx: ClientContext): void {
         registrant: 'dsh-model-palette',
         inject: (sessionId) => {
           const directory = scope.modelDirectories.directoryFor(sessionId)
-          const available = scope.sessions.subagentAddress(sessionId) === undefined
+          const subagent = scope.sessions.subagentAddress(sessionId)
+          // DSH 0.3 allows continuable subagents to select models in addition to root sessions.
+          const isRootSession = subagent === undefined
+          const available = isRootSession || subagent?.mode === 'continuable'
           return {
             available,
+            isRootSession,
             directory: directory.store,
             load: () => {
               if (available) directory.load().catch((error) => {
@@ -88,6 +106,13 @@ export function apply(ctx: ClientContext): void {
                 return undefined
               }
             },
+            setTeamMode: isRootSession
+              ? async (enabled: boolean) => {
+                const remote = agentTeams ?? (ctx.remote as unknown as { agentTeams?: AgentTeamsRemote }).agentTeams
+                if (typeof remote?.setEnabled !== 'function') return undefined
+                return remote.setEnabled(sessionId, enabled)
+              }
+              : undefined,
             api: paletteApi(ctx.remote),
             isLoopback: connection.isLoopback,
           }

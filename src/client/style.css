@@ -271,6 +271,47 @@ body[data-dsh-claude-style] .dmp-modal-overlay {
   border: 1px solid var(--dmp-line);
 }
 
+.dmp-team-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--dmp-line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dmp-fg-2);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.dmp-team-chip:hover:not(:disabled) {
+  border-color: var(--dmp-line-strong);
+  background: var(--dmp-bg-hover);
+  color: var(--dmp-fg);
+}
+
+.dmp-team-chip.is-on {
+  border-color: var(--dmp-accent-line);
+  background: var(--dmp-accent-soft);
+  color: var(--dmp-accent-text);
+}
+
+.dmp-team-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--dmp-fg-3);
+  opacity: 0.55;
+}
+
+.dmp-team-chip.is-on .dmp-team-dot {
+  background: var(--dmp-accent-fill);
+  opacity: 1;
+}
+
 .dmp-launcher-error {
   flex-basis: 100%;
   display: flex;

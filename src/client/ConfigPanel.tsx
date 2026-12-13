@@ -2740,7 +2740,9 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardCh
                 <div className="dmp-form is-3">
                   {([
                     ['supportsDeveloperRole', 'boolean'], ['supportsReasoningEffort', 'boolean'], ['maxTokensField', 'tokens'],
-                    ['thinkingFormat', 'thinking'], ['requiresReasoningContentOnAssistantMessages', 'boolean'], ['supportsStore', 'boolean'], ['supportsStrictMode', 'boolean'],
+                    ['thinkingFormat', 'thinking'], ['requiresReasoningContentOnAssistantMessages', 'boolean'], ['supportsStore', 'boolean'],
+                    ['supportsStrictMode', 'boolean'], ['promptCacheKeyMode', 'cacheKey'], ['requiresNonNullAssistantContent', 'boolean'],
+                    ['requiresToolsWithToolHistory', 'boolean'],
                   ] as const).map(([field, kind]) => (
                     <label className="dmp-field" key={field}>
                       <span>{field}</span>
@@ -2754,17 +2756,28 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardCh
                         {kind === 'boolean' && <><option value="">{t('config.inherit')}</option><option value="true">true</option><option value="false">false</option></>}
                         {kind === 'tokens' && <><option value="">{t('config.inherit')}</option><option value="max_tokens">max_tokens</option><option value="max_completion_tokens">max_completion_tokens</option></>}
                         {kind === 'thinking' && <><option value="">{t('config.inherit')}</option>{THINKING_FORMATS.map(value => <option key={value} value={value}>{value}</option>)}</>}
+                        {kind === 'cacheKey' && <><option value="">{t('config.inherit')}</option><option value="auto">auto</option><option value="enabled">enabled</option><option value="disabled">disabled</option></>}
                       </select>
                     </label>
                   ))}
                 </div>
               ) : protocol === 'openai-responses' ? (
                 <div className="dmp-form is-3">
-                  {(['supportsDeveloperRole', 'supportsStrictMode', 'supportsLongCacheRetention'] as const).map(field => (
+                  {([
+                    ['supportsDeveloperRole', 'boolean'], ['supportsMaxOutputTokens', 'boolean'], ['supportsStrictMode', 'boolean'],
+                    ['supportsLongCacheRetention', 'boolean'], ['promptCacheKeyMode', 'cacheKey'],
+                  ] as const).map(([field, kind]) => (
                     <label className="dmp-field" key={field}>
                       <span>{field}</span>
-                      <select value={booleanChoice(compatValue(model, field))} disabled={readOnly} onChange={event => updateModel(index, setCompatField(model, field, event.currentTarget.value === '' ? undefined : event.currentTarget.value === 'true'))}>
-                        <option value="">{t('config.inherit')}</option><option value="true">true</option><option value="false">false</option>
+                      <select
+                        value={kind === 'boolean' ? booleanChoice(compatValue(model, field)) : typeof compatValue(model, field) === 'string' ? String(compatValue(model, field)) : ''}
+                        disabled={readOnly}
+                        onChange={event => updateModel(index, setCompatField(model, field, kind === 'boolean'
+                          ? (event.currentTarget.value === '' ? undefined : event.currentTarget.value === 'true')
+                          : (event.currentTarget.value || undefined)))}
+                      >
+                        {kind === 'boolean' && <><option value="">{t('config.inherit')}</option><option value="true">true</option><option value="false">false</option></>}
+                        {kind === 'cacheKey' && <><option value="">{t('config.inherit')}</option><option value="auto">auto</option><option value="enabled">enabled</option><option value="disabled">disabled</option></>}
                       </select>
                     </label>
                   ))}
@@ -2773,7 +2786,8 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardCh
                 <div className="dmp-form is-3">
                   {([
                     'forceAdaptiveThinking', 'allowEmptySignature', 'supportsTemperature',
-                    'supportsCacheControlOnTools', 'supportsLongCacheRetention', 'supportsEagerToolInputStreaming', 'supportsStrictTools',
+                    'supportsCacheControlOnTools', 'supportsLongCacheRetention', 'supportsEagerToolInputStreaming',
+                    'supportsStrictTools', 'supportsMessageThreads', 'supportsMidConvoSystemMessages', 'supportsMidConvoToolChanges',
                   ] as const).map(field => (
                     <label className="dmp-field" key={field}>
                       <span>{field}</span>
@@ -2784,7 +2798,17 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardCh
                   ))}
                 </div>
               ) : protocol === 'google-generative-ai' ? (
-                <p className="dmp-note">{t('config.compatGoogleGenAiNote')}</p>
+                <>
+                  <div className="dmp-form is-3">
+                    <label className="dmp-field">
+                      <span>supportsStrictMode</span>
+                      <select value={booleanChoice(compatValue(model, 'supportsStrictMode'))} disabled={readOnly} onChange={event => updateModel(index, setCompatField(model, 'supportsStrictMode', event.currentTarget.value === '' ? undefined : event.currentTarget.value === 'true'))}>
+                        <option value="">{t('config.inherit')}</option><option value="true">true</option><option value="false">false</option>
+                      </select>
+                    </label>
+                  </div>
+                  <p className="dmp-note">{t('config.compatGoogleGenAiNote')}</p>
+                </>
               ) : <p className="dmp-note">{t('config.compatNone')}</p>}
             </details>
           </Modal>

@@ -431,4 +431,14 @@ describe('agnes free chat lane', () => {
     await runtime.refresh()
     expect(runtime.snapshot().models).toEqual([])
   })
+
+  it('returns ImageRequestTarget fields matching DSH 0.3 LlmAdapter contract', () => {
+    const adapter = new FreeModelAdapter(new FreeModelRuntime('https://ignored'))
+    expect(adapter.imageRequestTarget(FREE_MODEL_PROVIDER_ID, 'test', { width: 1024, height: 768, bytes: 65536 })).toEqual({
+      width: 1024,
+      height: 768,
+      maxImageBytes: 65536,
+      imageTargetBytes: 65536,
+    })
+  })
 })

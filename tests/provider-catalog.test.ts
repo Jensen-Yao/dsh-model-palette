@@ -35,7 +35,7 @@ describe('provider catalog', () => {
   })
 
   it('covers the official DSH built-in catalog with zero-config templates', () => {
-    for (const id of ['openai', 'anthropic', 'deepseek', 'openrouter', 'google', 'mistral', 'nvidia', 'together', 'groq', 'zai', 'moonshotai', 'minimax', 'xiaomi', 'xai', 'qwen-token-plan', 'vercel-ai-gateway', 'huggingface']) {
+    for (const id of ['openai', 'anthropic', 'deepseek', 'openrouter', 'google', 'azure', 'meta', 'openai-codex', 'mistral', 'nvidia', 'together', 'groq', 'zai', 'moonshotai', 'minimax', 'xiaomi', 'xai', 'qwen-token-plan', 'vercel-ai-gateway', 'huggingface']) {
       const template = CATALOG_TEMPLATES.find(entry => entry.id === id)
       expect(template, id).toBeDefined()
       expect(template?.catalog).toBe(true)
@@ -91,6 +91,11 @@ describe('provider catalog', () => {
       api: 'google-generative-ai',
       baseURL: 'https://generativelanguage.googleapis.com/v1beta',
       models: [{ id: 'gemini-3.1-pro', name: 'Gemini 3.1 Pro' }],
+    })
+    expect(materializeCatalogRoute(catalogTemplateOf('meta'), [{ id: 'muse-spark-1.2' }])).toEqual({
+      api: 'openai-responses',
+      baseURL: 'https://api.meta.ai/v1',
+      models: [{ id: 'muse-spark-1.2' }],
     })
     // Mixed-protocol catalogs and custom templates cannot be auto-materialized.
     expect(materializeCatalogRoute(catalogTemplateOf('openrouter'), [])).toBeUndefined()

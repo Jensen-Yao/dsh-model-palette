@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import path from 'node:path'
 import { LEVELS, PROVIDER_VENDOR, VENDORS, displayNameOf, effortsFor, matchVendor } from './model-vendors.mjs'
 
-const PI_AI_VERSION = '1.6.1'
+const PI_AI_VERSION = '1.10.0'
 const MODELS_DEV_URL = 'https://models.dev/api.json'
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/models'
 const args = process.argv.slice(2)
@@ -28,7 +28,7 @@ const today = new Date().toISOString().slice(0, 10)
 /** models.dev providers that publish their own models; a reseller's plan does not count. */
 const DEV_FIRST_PARTY = /^(deepseek|zai|zhipuai|moonshotai|moonshotai-cn|minimax|minimax-cn|xiaomi|alibaba|alibaba-cn|aliyun|dashscope|bailing|volcengine|bytedance|openai|anthropic|google|google-vertex|xai|stepfun|stepfun-ai|sensenova|agnes|mistral|cohere|perplexity|meta|nvidia|tencent|hunyuan|inclusionai|longcat)$|^(volcengine|alibaba|xiaomi|kimi|moonshot|zai|minimax|deepseek)[a-z-]*-(coding|token)-plan/u
 /** compat switches the plugin keeps for OpenAI-chat-completions routes (omit supportsStrictMode so relays are not forced into strict tool schemas). */
-const COMPLETIONS_COMPAT = ['supportsStore', 'supportsDeveloperRole', 'supportsReasoningEffort', 'supportsUsageInStreaming', 'maxTokensField', 'requiresToolResultName', 'requiresAssistantAfterToolResult', 'requiresThinkingAsText', 'requiresReasoningContentOnAssistantMessages', 'thinkingFormat', 'chatTemplateKwargs', 'cacheControlFormat', 'supportsLongCacheRetention']
+const COMPLETIONS_COMPAT = ['supportsStore', 'supportsDeveloperRole', 'supportsReasoningEffort', 'supportsUsageInStreaming', 'supportsFinishReason', 'maxTokensField', 'requiresToolResultName', 'requiresAssistantAfterToolResult', 'requiresNonNullAssistantContent', 'requiresToolsWithToolHistory', 'requiresThinkingAsText', 'requiresReasoningContentOnAssistantMessages', 'thinkingFormat', 'chatTemplateKwargs', 'cacheControlFormat', 'promptCacheKeyMode', 'supportsLongCacheRetention']
 /** OpenRouter's effort vocabulary, for models that take "all gateway values". */
 const GATEWAY_LEVELS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max']
 

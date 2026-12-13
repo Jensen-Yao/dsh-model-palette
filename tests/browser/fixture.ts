@@ -209,6 +209,7 @@ export function createFixture(): Fixture {
       set: async (ref: string) => { storedRefs.add(ref); return { ok: true, value: undefined } },
     },
     llm: { discoverModels: async () => ({ ok: true, value: [] }) },
+    models: { catalog: async () => ({ ok: true, value: { groups: snapshot.groups } }) },
     session: { modelCatalog: async () => ({ ok: true, value: { groups: snapshot.groups } }) },
   }
   const store: DirectoryStore = {

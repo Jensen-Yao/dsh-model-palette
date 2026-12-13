@@ -534,21 +534,31 @@ const COMPLETIONS_COMPAT_FIELDS = new Set([
   'supportsDeveloperRole',
   'supportsReasoningEffort',
   'supportsUsageInStreaming',
+  'supportsFinishReason',
   'maxTokensField',
   'requiresToolResultName',
   'requiresAssistantAfterToolResult',
+  'requiresNonNullAssistantContent',
+  'requiresToolsWithToolHistory',
   'requiresThinkingAsText',
   'requiresReasoningContentOnAssistantMessages',
   'thinkingFormat',
   'chatTemplateKwargs',
+  'chatTemplateArgs',
+  'supportsThinkingTokenBudget',
+  'thinkingTokenBudgetField',
+  'vllmPriority',
   'supportsStrictMode',
   'cacheControlFormat',
+  'promptCacheKeyMode',
   'supportsLongCacheRetention',
 ])
 
 const RESPONSES_COMPAT_FIELDS = new Set([
   'supportsDeveloperRole',
+  'supportsMaxOutputTokens',
   'supportsStrictMode',
+  'promptCacheKeyMode',
   'supportsLongCacheRetention',
 ])
 
@@ -560,10 +570,15 @@ const ANTHROPIC_COMPAT_FIELDS = new Set([
   'forceAdaptiveThinking',
   'allowEmptySignature',
   'supportsStrictTools',
+  'supportsMessageThreads',
+  'supportsMidConvoSystemMessages',
+  'supportsMidConvoToolChanges',
 ])
 
-/** Google GenAI (`google-generative-ai`) declares no pi-ai compat switches; switching to it strips any prior protocol's compat keys. */
-const GOOGLE_GENAI_COMPAT_FIELDS = new Set<string>()
+/** Google GenAI (`google-generative-ai`) declares `supportsStrictMode` in DSH 0.3 / pi-ai 1.10+. */
+const GOOGLE_GENAI_COMPAT_FIELDS = new Set([
+  'supportsStrictMode',
+])
 
 export function allowedCompatFieldsForProtocol(api: string): ReadonlySet<string> | undefined {
   if (api === 'openai-completions') return COMPLETIONS_COMPAT_FIELDS

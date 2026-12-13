@@ -73,6 +73,12 @@ export interface PaletteProps {
   select: (selection: Selection) => Promise<SelectionOutcome | undefined>
   api: PaletteApi
   isLoopback: boolean
+  /** Standard DSH session projection hook (supplied by the host slot runtime). */
+  useProjection?: (key: string) => unknown
+  /** True on root sessions; subagents never expose Agent Team controls. */
+  isRootSession?: boolean
+  /** Optional DSH 0.3 Agent Team mode toggle bridge when dsh-agent-team is loaded. */
+  setTeamMode?: (enabled: boolean) => Promise<SelectionOutcome | undefined>
   t: (key: string, params?: Record<string, unknown>) => string
 }
 import type { PaletteApi } from './remote-compat.ts'

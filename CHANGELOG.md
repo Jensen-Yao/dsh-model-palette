@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.25.0 - 2026-12-14
+
+Full **DeepSeek Harness 0.3.0-rc.1** & **`@earendil-works/pi-ai` 1.10.0** compatibility upgrade (retaining backwards compatibility with DSH 0.2.x).
+
+- **DSH 0.3 compatibility preflight & plugin manifest**: declared `engines.dsh: ">=0.1.6-alpha.2 <0.4.0"`, widened `@deepseek-ai/dsh-*` peer dependency ranges to cover `^0.3.0-alpha.0`, and added `icon: "assets/icon.svg"` so DSH 0.3's startup compatibility preflight admits the plugin cleanly and the plugin manager displays its icon.
+- **Migrated model catalog remote (`remote.models.catalog()`)**: updated `src/client/remote-compat.ts` to prefer DSH 0.3's `remote.models.catalog()` with automatic fallback to DSH 0.2's `remote.session.modelCatalog()`.
+- **DSH 0.3 Agent Team & continuable subagent support**:
+  - Unlocked model selection on continuable subagent sessions (`subagentAddress.mode === 'continuable'`).
+  - Added an optional composer **Team** mode toggle chip (`TeamModeChip`) wired to `remote.agentTeams.setEnabled()` and `useProjection('agentTeam')` when `dsh-agent-team` is loaded, keeping Agent Team accessible while the palette owns `conversation.input.model` (and safely hidden on hosts without `dsh-agent-team`).
+- **Fixed `FreeModelAdapter.imageRequestTarget`**: returns `{ width, height, maxImageBytes, imageTargetBytes }` matching DSH 0.3's `LlmAdapter` contract.
+- **Synced all four wire-protocol `compat` switches to `dsh-llm-pi-ai@0.3.0-rc.1` / `pi-ai@1.10.0`**:
+  - `google-generative-ai`: added and preserved `supportsStrictMode` (from `GOOGLE_COMPAT_GATE`).
+  - `anthropic-messages`: added `supportsMessageThreads`, `supportsMidConvoSystemMessages`, and `supportsMidConvoToolChanges`.
+  - `openai-completions`: added `promptCacheKeyMode`, `requiresNonNullAssistantContent`, `requiresToolsWithToolHistory`, and expanded allowlist for `supportsFinishReason` / `chatTemplateArgs` / token budget / vLLM priority.
+  - `openai-responses`: added `supportsMaxOutputTokens` and `promptCacheKeyMode`.
+- **Synced built-in provider catalog & preset registry to `pi-ai@1.10.0`**: added `meta` (`https://api.meta.ai/v1`) and `openai-codex`, migrated `azure-openai-responses` to `azure` (43 models), refreshed built-in model counts across all 42 catalog entries, and rebuilt `assets/model-presets.json` to **700 presets** (382 with verified reasoning ladders; +4 added, 0 removed).
+
 ## 0.24.1 - 2026-12-10
 
 First-class **Google GenAI** (`google-generative-ai`) wire protocol support across the configuration UI, protocol probing, API-key validation, and catalog templates — bringing the panel to full parity with all four DSH wire protocols (**OpenAI Responses / Chat Completions / Anthropic Messages / Google GenAI**).

@@ -425,7 +425,7 @@ describe('free-model reasoning prefill', () => {
     expect(prefillFreeReasoningEfforts(models, new Set())).toEqual({ models, prefilled: 0 })
   })
 
-  it('sanitizes incompatible compat keys when switching between ChatC, Responses, and Anthropic', () => {
+  it('sanitizes incompatible compat keys when switching between ChatC, Responses, Anthropic, and Google GenAI', () => {
     const profile = {
       api: 'openai-completions',
       models: [{
@@ -435,26 +435,34 @@ describe('free-model reasoning prefill', () => {
           supportsDeveloperRole: false,
           supportsLongCacheRetention: true,
           forceAdaptiveThinking: true,
+          supportsStrictMode: true,
+          promptCacheKeyMode: 'enabled',
+          supportsMidConvoSystemMessages: true,
         },
       }],
     }
     const toResp = sanitizeProviderCompatForProtocol(profile, 'openai-responses')
-    expect(toResp.stripped).toBe(2)
+    expect(toResp.stripped).toBe(3)
     expect((toResp.profile.models as Array<Record<string, unknown>>)[0]!.compat).toEqual({
       supportsDeveloperRole: false,
       supportsLongCacheRetention: true,
+      supportsStrictMode: true,
+      promptCacheKeyMode: 'enabled',
     })
 
     const toAnth = sanitizeProviderCompatForProtocol(profile, 'anthropic-messages')
-    expect(toAnth.stripped).toBe(2)
+    expect(toAnth.stripped).toBe(4)
     expect((toAnth.profile.models as Array<Record<string, unknown>>)[0]!.compat).toEqual({
       supportsLongCacheRetention: true,
       forceAdaptiveThinking: true,
+      supportsMidConvoSystemMessages: true,
     })
 
     const toGoogle = sanitizeProviderCompatForProtocol(profile, 'google-generative-ai')
-    expect(toGoogle.stripped).toBe(4)
-    expect((toGoogle.profile.models as Array<Record<string, unknown>>)[0]!.compat).toBeUndefined()
+    expect(toGoogle.stripped).toBe(6)
+    expect((toGoogle.profile.models as Array<Record<string, unknown>>)[0]!.compat).toEqual({
+      supportsStrictMode: true,
+    })
 
     expect(nextProtocolRouteId('bankofai', 'openai-responses', ['bankofai'])).toBe('bankofai-responses')
     expect(nextProtocolRouteId('bankofai-completions', 'anthropic-messages', ['bankofai-completions', 'bankofai-anthropic'])).toBe('bankofai-anthropic-2')
