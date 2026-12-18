@@ -14,6 +14,7 @@ interface QuickProfilesProps {
   busy: boolean
   onChange: (profiles: QuickProfile[]) => void
   onActivate: (selection: Selection) => void
+  onEditModel?: (providerId: string, modelId: string) => void
   onReload: () => void
   t: (key: string, params?: Record<string, unknown>) => string
 }
@@ -23,7 +24,7 @@ interface QuickProfilesProps {
  * @param props Current selection, available directory and shortcut actions.
  * @returns Labeled save form and ordered shortcut cards.
  */
-export function QuickProfilesPanel({ profiles, current, choices, busy, onChange, onActivate, onReload, t }: QuickProfilesProps): JSX.Element {
+export function QuickProfilesPanel({ profiles, current, choices, busy, onChange, onActivate, onEditModel, onReload, t }: QuickProfilesProps): JSX.Element {
   const [name, setName] = useState('')
   const [editingId, setEditingId] = useState<string | null>(null)
   const [deleted, setDeleted] = useState<{ profile: QuickProfile; index: number } | null>(null)
@@ -139,6 +140,11 @@ export function QuickProfilesPanel({ profiles, current, choices, busy, onChange,
                 <button type="button" className="dmp-btn" disabled={busy || current === null} onClick={() => {
                   if (current !== null && change(saveQuickProfile(profiles, { ...profile, selection: current }))) setFeedback(t('quick.updated', { name: profile.name }))
                 }}>{t('quick.updateCurrent')}</button>
+                {onEditModel !== undefined && profile.selection.provider !== 'dsh-free-models' && (
+                  <button type="button" className="dmp-btn" disabled={busy} onClick={() => onEditModel(profile.selection.provider, profile.selection.model)}>
+                    <Icon name="edit" size={13} />{t('palette.editModel')}
+                  </button>
+                )}
                 <button type="button" className="dmp-btn is-danger-quiet" disabled={busy} onClick={() => {
                   if (change(profiles.filter(item => item.id !== profile.id))) {
                     setDeleted({ profile, index })

@@ -575,4 +575,160 @@ describe('model configuration credential API', () => {
       globalThis.fetch = originalFetch
     }
   })
+
+  it('probes upstream reasoning levels across all four protocols and detects SSE thinking tokens', async () => {
+    const originalFetch = globalThis.fetch
+    const calls = []
+    globalThis.fetch = vi.fn(async (url, init) => {
+      const body = JSON.parse(init.body)
+      calls.push({ url, body })
+      if (url.endsWith('/chat/completions')) {
+        if (body.reasoning_effort === 'max' || body.reasoning_effort === 'xhigh') {
+          return new Response(JSON.stringify({ error: { message: 'unsupported effort level' } }), { status: 400 })
+        }
+        const sse = body.thinking?.type === 'disabled'
+          ? 'data: {"choices":[{"delta":{"content":"391"}}]}\n\ndata: [DONE]\n\n'
+          : 'data: {"choices":[{"delta":{"reasoning_content":"17*23=391"}}]}\n\ndata: {"choices":[{"delta":{"content":"391"}}]}\n\n'
+        return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } })
+      }
+      if (url.endsWith('/responses')) {
+        const sse = body.reasoning?.effort === 'none'
+          ? 'data: {"type":"response.output_text.delta","delta":"391"}\n\n'
+          : 'data: {"type":"response.reasoning_summary_text.delta","delta":"17*23"}\n\ndata: {"type":"response.output_text.delta","delta":"391"}\n\n'
+        return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } })
+      }
+      if (url.endsWith('/v1/messages')) {
+        const sse = body.thinking === undefined
+          ? 'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"391"}}\n\n'
+          : 'data: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"17*23"}}\n\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"391"}}\n\n'
+        return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } })
+      }
+      if (url.includes(':streamGenerateContent')) {
+        const isOff = body.generationConfig?.thinkingConfig?.thinkingBudget === 0
+        const sse = isOff
+          ? 'data: {"candidates":[{"content":{"parts":[{"text":"391"}]}}]}\n\n'
+          : 'data: {"candidates":[{"content":{"parts":[{"thought":true,"text":"17*23"},{"text":"391"}]}}]}\n\n'
+        return new Response(sse, { status: 200, headers: { 'content-type': 'text/event-stream' } })
+      }
+      return new Response('', { status: 404 })
+    })
+    try {
+      const handler = createModelConfigApiHandler({
+        credentials: { resolve: vi.fn(async () => ({ value: 'probe-secret' })) },
+      })
+
+      const cc = await invoke(handler, {
+        baseURL: 'https://relay.example/v1',
+        protocol: 'openai-completions',
+        model: 'deepseek-reasoner',
+        credentialRef: 'RELAY_API_KEY',
+        thinkingFormat: 'deepseek',
+        mode: 'levels',
+      }, { url: '/model-palette/api/config/reasoning/probe' })
+      expect(cc.status).toBe(200)
+      expect(cc.body.value).toMatchObject({
+        mode: 'levels',
+        protocol: 'openai-completions',
+        thinkingFormat: 'deepseek',
+        canDisable: true,
+        supportedLevels: ['minimal', 'low', 'medium', 'high'],
+        reasoningObservedLevels: ['minimal', 'low', 'medium', 'high'],
+        recommendedEfforts: { off: null, minimal: 'minimal', low: 'low', medium: 'medium', high: 'high' },
+      })
+      expect(cc.body.value.results.find(r => r.level === 'high')).toMatchObject({
+        accepted: true,
+        emittedReasoning: true,
+        reasoningField: 'reasoning_content',
+      })
+      expect(cc.body.value.results.find(r => r.level === 'max')).toMatchObject({
+        accepted: false,
+        httpStatus: 400,
+      })
+
+      const resp = await invoke(handler, {
+        baseURL: 'https://openai.example/v1',
+        protocol: 'openai-responses',
+        model: 'gpt-5.4',
+        credentialRef: 'OPENAI_API_KEY',
+        levels: ['off', 'high'],
+      }, { url: '/model-palette/api/config/reasoning/probe' })
+      expect(resp.status).toBe(200)
+      expect(resp.body.value).toMatchObject({
+        canDisable: true,
+        supportedLevels: ['high'],
+        reasoningObservedLevels: ['high'],
+        recommendedEfforts: { off: null, high: 'high' },
+      })
+
+      const anth = await invoke(handler, {
+        baseURL: 'https://anthropic.example',
+        protocol: 'anthropic-messages',
+        model: 'claude-sonnet-4-6',
+        credentialRef: 'ANTHROPIC_API_KEY',
+        levels: ['off', 'medium'],
+      }, { url: '/model-palette/api/config/reasoning/probe' })
+      expect(anth.status).toBe(200)
+      expect(anth.body.value.results.find(r => r.level === 'medium')).toMatchObject({
+        accepted: true,
+        emittedReasoning: true,
+        reasoningField: 'thinking',
+      })
+
+      const google = await invoke(handler, {
+        baseURL: 'https://generativelanguage.googleapis.com/v1beta',
+        protocol: 'google-generative-ai',
+        model: 'gemini-3.1-pro',
+        credentialRef: 'GEMINI_API_KEY',
+        levels: ['off', 'high'],
+      }, { url: '/model-palette/api/config/reasoning/probe' })
+      expect(google.status).toBe(200)
+      expect(google.body.value.results.find(r => r.level === 'high')).toMatchObject({
+        accepted: true,
+        emittedReasoning: true,
+        reasoningField: 'thought',
+      })
+      expect(JSON.stringify([cc.body, resp.body, anth.body, google.body])).not.toContain('probe-secret')
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+
+  it('auto-detects Chat Completions thinkingFormat preferring formats that actually emit reasoning tokens', async () => {
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = vi.fn(async (_url, init) => {
+      const body = JSON.parse(init.body)
+      // Plain openai reasoning_effort is accepted silently without thinking tokens,
+      // while deepseek thinking:{type:'enabled'} actually emits reasoning_content.
+      if (body.thinking?.type === 'enabled' && body.thinking.clear_thinking === undefined) {
+        return new Response('data: {"choices":[{"delta":{"reasoning_content":"step 1"}}]}\n\ndata: {"choices":[{"delta":{"content":"391"}}]}\n\n', { status: 200 })
+      }
+      if (body.reasoning_effort === 'high' && body.thinking === undefined && body.enable_thinking === undefined) {
+        return new Response('data: {"choices":[{"delta":{"content":"391"}}]}\n\n', { status: 200 })
+      }
+      return new Response(JSON.stringify({ error: { message: 'unknown field' } }), { status: 400 })
+    })
+    try {
+      const handler = createModelConfigApiHandler({
+        credentials: { resolve: vi.fn(async () => ({ value: 'dialect-secret' })) },
+      })
+      const response = await invoke(handler, {
+        baseURL: 'https://relay.example/v1',
+        protocol: 'openai-completions',
+        model: 'deepseek-v3.2',
+        credentialRef: 'RELAY_API_KEY',
+        mode: 'formats',
+      }, { url: '/model-palette/api/config/reasoning/probe' })
+      expect(response.status).toBe(200)
+      expect(response.body.value.mode).toBe('formats')
+      expect(response.body.value.recommendedFormat).toBe('deepseek')
+      expect(response.body.value.results.find(r => r.format === 'openai')).toMatchObject({ accepted: true, emittedReasoning: false })
+      expect(response.body.value.results.find(r => r.format === 'deepseek')).toMatchObject({
+        accepted: true,
+        emittedReasoning: true,
+        reasoningField: 'reasoning_content',
+      })
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
 })

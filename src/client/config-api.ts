@@ -30,6 +30,54 @@ export type ModelProtocolProbeResult = {
   classification: 'responses-preferred' | 'completions-only' | 'anthropic-only' | 'google-only' | 'both' | 'unsupported'
 }
 
+export type ReasoningProbeLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+
+export type ReasoningLevelProbeResult = {
+  level: ReasoningProbeLevel
+  wireSummary: string
+  accepted: boolean
+  emittedReasoning: boolean
+  emittedText: boolean
+  reasoningField?: string
+  httpStatus?: number
+  failure?: 'authentication' | 'blocked' | 'unavailable' | 'rejected' | 'transport'
+  error?: string
+  latencyMs?: number
+}
+
+export type ReasoningFormatProbeResult = {
+  format: string
+  wireSummary: string
+  accepted: boolean
+  emittedReasoning: boolean
+  emittedText: boolean
+  reasoningField?: string
+  httpStatus?: number
+  failure?: 'authentication' | 'blocked' | 'unavailable' | 'rejected' | 'transport'
+  error?: string
+  latencyMs?: number
+}
+
+export type ReasoningLevelsProbeResponse = {
+  mode: 'levels'
+  protocol: WireProtocol
+  model: string
+  thinkingFormat?: string
+  results: ReasoningLevelProbeResult[]
+  supportedLevels: ReasoningProbeLevel[]
+  reasoningObservedLevels: ReasoningProbeLevel[]
+  canDisable: boolean
+  recommendedEfforts?: Partial<Record<ReasoningProbeLevel, string | null>>
+}
+
+export type ReasoningFormatsProbeResponse = {
+  mode: 'formats'
+  protocol: 'openai-completions'
+  model: string
+  results: ReasoningFormatProbeResult[]
+  recommendedFormat?: string
+}
+
 export type ApiKeyValidationResult = {
   protocol: WireProtocol
   model: string
@@ -167,6 +215,58 @@ export async function probeProviderModelProtocols(input: {
     throw new Error(payload.ok ? `Configuration API returned HTTP ${response.status}` : payload.error?.message ?? `Configuration API returned HTTP ${response.status}`)
   }
   return payload.value.results
+}
+
+/** Probe upstream reasoning levels (off/minimal/low/medium/high/xhigh/max) for one model. */
+export async function probeModelReasoningLevels(input: {
+  baseURL: string
+  protocol: WireProtocol
+  model: string
+  credentialRef: string
+  apiKey?: string
+  thinkingFormat?: string
+  levels?: readonly ReasoningProbeLevel[]
+}): Promise<ReasoningLevelsProbeResponse> {
+  const response = await fetch(`${CONFIG_API_BASE}/reasoning/probe`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ ...input, mode: 'levels' }),
+  })
+  let payload: ConfigApiSuccess<ReasoningLevelsProbeResponse> | ConfigApiFailure
+  try {
+    payload = await response.json() as ConfigApiSuccess<ReasoningLevelsProbeResponse> | ConfigApiFailure
+  } catch {
+    throw new Error(`Configuration API returned HTTP ${response.status}`)
+  }
+  if (!response.ok || !payload.ok) {
+    throw new Error(payload.ok ? `Configuration API returned HTTP ${response.status}` : payload.error?.message ?? `Configuration API returned HTTP ${response.status}`)
+  }
+  return payload.value
+}
+
+/** Auto-detect the upstream Chat Completions thinkingFormat dialect (openai/deepseek/openrouter/zai/qwen). */
+export async function probeModelReasoningFormats(input: {
+  baseURL: string
+  model: string
+  credentialRef: string
+  apiKey?: string
+  formats?: readonly string[]
+}): Promise<ReasoningFormatsProbeResponse> {
+  const response = await fetch(`${CONFIG_API_BASE}/reasoning/probe`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ ...input, protocol: 'openai-completions', mode: 'formats' }),
+  })
+  let payload: ConfigApiSuccess<ReasoningFormatsProbeResponse> | ConfigApiFailure
+  try {
+    payload = await response.json() as ConfigApiSuccess<ReasoningFormatsProbeResponse> | ConfigApiFailure
+  } catch {
+    throw new Error(`Configuration API returned HTTP ${response.status}`)
+  }
+  if (!response.ok || !payload.ok) {
+    throw new Error(payload.ok ? `Configuration API returned HTTP ${response.status}` : payload.error?.message ?? `Configuration API returned HTTP ${response.status}`)
+  }
+  return payload.value
 }
 
 /** Resolve configured model capacities and input modalities from the running DSH adapter. */

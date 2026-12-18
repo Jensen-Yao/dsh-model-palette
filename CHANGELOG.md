@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.26.0 - 2026-12-18
+
+Live **upstream reasoning mode probing**, **one-click jump from Favorites / model rows straight to Edit Model**, and daily workflow upgrades across all four DSH wire protocols.
+
+- **Upstream reasoning mode & dialect probe (`POST /model-palette/api/config/reasoning/probe`)**:
+  - Added live per-level reasoning probing (`off` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`) aligned with `pi-ai@1.10.0` across **OpenAI Responses**, **Chat Completions**, **Anthropic Messages**, and **Google GenAI**.
+  - Inspects bounded SSE streams to distinguish HTTP-accepted requests from levels that genuinely emit thinking/reasoning tokens (`reasoning_content`, `reasoning_summary`, `thinking_delta`, `part.thought`, `<think>`), shows per-level latency and wire payloads, and lets users apply the verified `recommendedEfforts` map in one click.
+  - Added **Chat Completions reasoning dialect auto-detection** (`openai` / `deepseek` / `openrouter` / `zai` / `qwen` / `qwen-chat-template`), ranking dialects that actually trigger thinking output and applying `compat.thinkingFormat` with one click.
+  - Surfaced both inside the **Model Editor modal** (Reasoning section) and as a quick **Probe reasoning** action on the **Connection** tab.
+- **Direct jump from Favorites & any model row straight into the Model Editor**:
+  - Added an **Edit model** (`edit`) action button on every editable model row (in **Favorites**, **Recents**, **All Models**, and provider views), on each individual route inside merged multi-route menus, on the **current model** footer badge, and on **Quick Profiles** cards.
+  - Extended `ConfigPanel` with `initialModelId` deep-linking so clicking Edit switches straight to the provider's **Models** tab and opens that exact model's editor modal (including catalog-backed providers).
+- **Daily convenience upgrades in Provider & Model Config**:
+  - **Single-model Quick Test** right inside the Model Editor modal (verifies live reachability + latency for that exact model without leaving the dialog).
+  - **One-click Copy Model ID** (`ID` pill on model rows + Copy ID button inside the Model Editor modal).
+  - **Capability filter chips** on the Models tab (**All / Reasoning / Vision / Missing caps**) for fast navigation in large relay model lists.
+  - **One-click cleanup of unsupported models** right from 4-protocol scan results when dead relay models fail all four protocols.
+
 ## 0.25.1 - 2026-12-18
 
 Hotfix for **DSH 0.3 (`0.3.0-rc.1` / `0.3.0-rc.2`) / Cordis 4.2** where opening configured providers in the Provider Configuration panel failed on strict nested service access.

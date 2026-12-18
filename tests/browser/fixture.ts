@@ -350,6 +350,59 @@ export function installFetchMocks(): void {
               : { protocol, available: true, latencyMs: 124 }
       )) } })
     }
+    if (url.endsWith('/reasoning/probe')) {
+      const body = JSON.parse(String(init?.body)) as { mode?: string; protocol?: string; model?: string; thinkingFormat?: string }
+      if (body.mode === 'formats') {
+        return Response.json({ ok: true, value: {
+          mode: 'formats',
+          protocol: 'openai-completions',
+          model: body.model ?? 'gpt-5',
+          recommendedFormat: 'deepseek',
+          results: [
+            { format: 'openai', wireSummary: 'reasoning_effort=high', accepted: true, emittedReasoning: false, emittedText: true, httpStatus: 200, latencyMs: 145 },
+            { format: 'deepseek', wireSummary: 'thinking.type=enabled, reasoning_effort=high', accepted: true, emittedReasoning: true, emittedText: true, reasoningField: 'reasoning_content', httpStatus: 200, latencyMs: 162 },
+            { format: 'openrouter', wireSummary: 'reasoning.effort=high', accepted: false, emittedReasoning: false, emittedText: false, httpStatus: 400, error: 'HTTP 400: unsupported reasoning field', latencyMs: 98 },
+            { format: 'zai', wireSummary: 'thinking=enabled+keep, reasoning_effort=high', accepted: true, emittedReasoning: true, emittedText: true, reasoningField: 'reasoning_content', httpStatus: 200, latencyMs: 170 },
+            { format: 'qwen', wireSummary: 'enable_thinking=true, reasoning_effort=high', accepted: false, emittedReasoning: false, emittedText: false, httpStatus: 400, error: 'HTTP 400: unknown parameter', latencyMs: 92 },
+            { format: 'qwen-chat-template', wireSummary: 'chat_template_kwargs.enable_thinking=true', accepted: false, emittedReasoning: false, emittedText: false, httpStatus: 400, error: 'HTTP 400: unknown parameter', latencyMs: 88 },
+          ],
+        } })
+      }
+      return Response.json({ ok: true, value: {
+        mode: 'levels',
+        protocol: body.protocol ?? 'openai-responses',
+        model: body.model ?? 'gpt-5',
+        ...(body.thinkingFormat ? { thinkingFormat: body.thinkingFormat } : {}),
+        canDisable: true,
+        supportedLevels: ['minimal', 'low', 'medium', 'high'],
+        reasoningObservedLevels: ['low', 'medium', 'high'],
+        recommendedEfforts: { off: null, minimal: 'minimal', low: 'low', medium: 'medium', high: 'high' },
+        results: [
+          { level: 'off', wireSummary: 'reasoning.effort=none', accepted: true, emittedReasoning: false, emittedText: true, httpStatus: 200, latencyMs: 112 },
+          { level: 'minimal', wireSummary: 'reasoning.effort=minimal', accepted: true, emittedReasoning: false, emittedText: true, httpStatus: 200, latencyMs: 138 },
+          { level: 'low', wireSummary: 'reasoning.effort=low', accepted: true, emittedReasoning: true, emittedText: true, reasoningField: 'reasoning_summary', httpStatus: 200, latencyMs: 164 },
+          { level: 'medium', wireSummary: 'reasoning.effort=medium', accepted: true, emittedReasoning: true, emittedText: true, reasoningField: 'reasoning_summary', httpStatus: 200, latencyMs: 185 },
+          { level: 'high', wireSummary: 'reasoning.effort=high', accepted: true, emittedReasoning: true, emittedText: true, reasoningField: 'reasoning_summary', httpStatus: 200, latencyMs: 221 },
+          { level: 'xhigh', wireSummary: 'reasoning.effort=xhigh', accepted: false, emittedReasoning: false, emittedText: false, httpStatus: 400, error: 'HTTP 400: invalid reasoning effort', latencyMs: 91 },
+          { level: 'max', wireSummary: 'reasoning.effort=max', accepted: false, emittedReasoning: false, emittedText: false, httpStatus: 400, error: 'HTTP 400: invalid reasoning effort', latencyMs: 89 },
+        ],
+      } })
+    }
+    if (url.endsWith('/credentials/validate')) {
+      const body = JSON.parse(String(init?.body)) as { protocol?: string; model?: string }
+      return Response.json({ ok: true, value: {
+        protocol: body.protocol ?? 'openai-responses',
+        model: body.model ?? 'gpt-5',
+        status: 'valid',
+        checkedBy: 'request',
+        httpStatus: 200,
+        latencyMs: 156,
+        message: 'HTTP 200: minimal model request succeeded',
+        credentialTarget: 'runtime',
+        runtimeConfigured: true,
+        credentialSource: 'credentials.yaml',
+      } })
+    }
     if (url.endsWith('/models/resolve')) {
       const body = JSON.parse(String(init?.body)) as { models: string[] }
       return Response.json({ ok: true, value: { models: body.models.map(id => ({ id, ...capacity(id) })) } })

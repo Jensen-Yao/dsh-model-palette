@@ -6,7 +6,7 @@
   <p>
     <a href="https://github.com/Jensen-Yao/dsh-model-palette/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
     <a href="https://github.com/Jensen-Yao/dsh-model-palette/releases"><img src="https://img.shields.io/github/v/release/Jensen-Yao/dsh-model-palette?color=D97757" alt="Latest Release" /></a>
-    <a href="https://github.com/Jensen-Yao/dsh-model-palette/releases/tag/v0.25.1"><img src="https://img.shields.io/badge/version-0.25.1-D97757" alt="v0.25.1" /></a>
+    <a href="https://github.com/Jensen-Yao/dsh-model-palette/releases/tag/v0.26.0"><img src="https://img.shields.io/badge/version-0.26.0-D97757" alt="v0.26.0" /></a>
     <a href="https://jensen-yao.github.io/dsh-model-palette/"><img src="https://img.shields.io/badge/项目主页-Claude%20风格-7A8B6F" alt="项目主页" /></a>
     <a href="https://github.com/Jensen-Yao/dsh-model-palette/blob/main/README.md"><img src="https://img.shields.io/badge/English-Doc-0078ff" alt="English Doc" /></a>
   </p>
@@ -43,7 +43,7 @@
 
 项目展示页：[jensen-yao.github.io/dsh-model-palette](https://jensen-yao.github.io/dsh-model-palette/)
 
-当前版本：[v0.25.1](https://github.com/Jensen-Yao/dsh-model-palette/releases/tag/v0.25.1)。
+当前版本：[v0.26.0](https://github.com/Jensen-Yao/dsh-model-palette/releases/tag/v0.26.0)。
 
 插件全面适配 DSH 0.3（含 `0.3.0-rc.1` 兼容性预检、`remote.models.catalog()`、输入栏 Agent Team 团队模式开关、可续聊子代理切模型与 `pi-ai@1.10.0` 全量内置目录及兼容项），同时向下兼容 DSH 0.2 与 0.1。内置模型预置现为 700 项经厂商核验的条目（v7）。
 
@@ -226,7 +226,7 @@ freeModels:
 ### 安装
 
 ```sh
-dsh plugin --profile web add github:Jensen-Yao/dsh-model-palette#v0.25.1
+dsh plugin --profile web add github:Jensen-Yao/dsh-model-palette#v0.26.0
 ```
 
 重启 `dsh web`，然后按下 **<kbd>Alt+M</kbd>**，或点击输入区里的模型触发器。

@@ -2,6 +2,12 @@ const CONFIG_API_PATH = '/model-palette/api/config'
 const OPENROUTER_MODELS_URL = 'https://openrouter.ai/api/v1/models'
 const REQUEST_BODY_LIMIT = 65_536
 const PROBE_MAX_OUTPUT_TOKENS = 16
+const REASONING_PROBE_PROMPT = 'What is 17 * 23? Answer with just the number.'
+const REASONING_PROBE_STREAM_LIMIT = 32_768
+const REASONING_PROBE_CONCURRENCY = 3
+const REASONING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+const REASONING_FORMATS = ['openai', 'deepseek', 'openrouter', 'together', 'zai', 'qwen', 'qwen-chat-template', 'chat-template', 'string-thinking', 'ant-ling']
+const REASONING_DETECT_FORMATS = ['openai', 'deepseek', 'openrouter', 'zai', 'qwen', 'qwen-chat-template']
 const CATALOG_TIMEOUT_MS = 20_000
 const BATCH_PROVIDER_LIMIT = 100
 const PROTOCOL_MODEL_LIMIT = 100
@@ -46,6 +52,10 @@ export function createModelConfigApiHandler(ctx) {
     }
     if (pathname === `${CONFIG_API_PATH}/protocols/probe`) {
       await probeProtocols(ctx, req, res)
+      return
+    }
+    if (pathname === `${CONFIG_API_PATH}/reasoning/probe`) {
+      await probeReasoning(ctx, req, res)
       return
     }
     if (pathname === `${CONFIG_API_PATH}/credentials/validate`) {
@@ -368,6 +378,435 @@ async function probeProtocol(baseURL, model, apiKey, protocol) {
   }
 }
 
+async function probeReasoning(ctx, req, res) {
+  try {
+    const body = await readJsonBody(req)
+    const baseURL = requireBaseURL(body?.baseURL)
+    const protocol = requireProtocol(body?.protocol)
+    const model = requireNonEmptyString(body?.model, 'model')
+    const ref = requireCredentialRef(body?.credentialRef)
+    const apiKey = optionalApiKey(body?.apiKey) ?? (await ctx.credentials.resolve(ref))?.value
+    if (apiKey === undefined) throw new Error(`credential ${ref} is not configured`)
+    const mode = body?.mode === 'formats' ? 'formats' : 'levels'
+    if (mode === 'formats') {
+      if (protocol !== 'openai-completions') {
+        throw new Error('thinking format detection is only applicable to openai-completions')
+      }
+      const formats = body?.formats === undefined ? REASONING_DETECT_FORMATS : requireReasoningFormats(body.formats)
+      const results = []
+      for (let offset = 0; offset < formats.length; offset += REASONING_PROBE_CONCURRENCY) {
+        results.push(...await Promise.all(formats.slice(offset, offset + REASONING_PROBE_CONCURRENCY)
+          .map(format => probeSingleReasoningFormat(baseURL, model, apiKey, format))))
+      }
+      const bestWithReasoning = results.find(item => item.accepted && item.emittedReasoning)
+      const bestAccepted = results.find(item => item.accepted)
+      writeJson(res, 200, {
+        ok: true,
+        value: {
+          mode: 'formats',
+          protocol,
+          model,
+          results,
+          ...(bestWithReasoning !== undefined
+            ? { recommendedFormat: bestWithReasoning.format }
+            : bestAccepted !== undefined ? { recommendedFormat: bestAccepted.format } : {}),
+        },
+      })
+      return
+    }
+    const thinkingFormat = body?.thinkingFormat === undefined || body.thinkingFormat === ''
+      ? 'openai'
+      : requireReasoningFormat(body.thinkingFormat)
+    const levels = body?.levels === undefined ? REASONING_LEVELS : requireReasoningLevels(body.levels)
+    const results = []
+    for (let offset = 0; offset < levels.length; offset += REASONING_PROBE_CONCURRENCY) {
+      results.push(...await Promise.all(levels.slice(offset, offset + REASONING_PROBE_CONCURRENCY)
+        .map(level => probeSingleReasoningLevel(baseURL, protocol, model, apiKey, level, thinkingFormat))))
+    }
+    const supportedLevels = results.filter(item => item.accepted && item.level !== 'off').map(item => item.level)
+    const reasoningObservedLevels = results.filter(item => item.accepted && item.level !== 'off' && item.emittedReasoning).map(item => item.level)
+    const offResult = results.find(item => item.level === 'off')
+    const canDisable = offResult?.accepted === true
+    const recommendedEfforts = buildRecommendedEfforts(protocol, thinkingFormat, supportedLevels, canDisable)
+    writeJson(res, 200, {
+      ok: true,
+      value: {
+        mode: 'levels',
+        protocol,
+        model,
+        ...(protocol === 'openai-completions' ? { thinkingFormat } : {}),
+        results,
+        supportedLevels,
+        reasoningObservedLevels,
+        canDisable,
+        ...(recommendedEfforts === undefined ? {} : { recommendedEfforts }),
+      },
+    })
+  } catch (error) {
+    writeJson(res, 400, { ok: false, error: { message: errorMessage(error) } })
+  }
+}
+
+function buildRecommendedEfforts(protocol, thinkingFormat, supportedLevels, canDisable) {
+  if (supportedLevels.length === 0) return undefined
+  const efforts = {}
+  if (canDisable) {
+    efforts.off = protocol === 'openai-completions' && (thinkingFormat === 'openai' || thinkingFormat === 'openrouter' || thinkingFormat === 'string-thinking')
+      ? 'none'
+      : null
+  }
+  for (const level of supportedLevels) efforts[level] = level
+  return efforts
+}
+
+function googleBudgetForLevel(level) {
+  switch (level) {
+    case 'minimal': return 512
+    case 'low': return 1024
+    case 'medium': return 2048
+    case 'high': return 4096
+    case 'xhigh': return 8192
+    case 'max': return 16384
+    default: return 1024
+  }
+}
+
+function anthropicBudgetForLevel(level) {
+  switch (level) {
+    case 'minimal': return 1024
+    case 'low': return 1024
+    case 'medium': return 2048
+    case 'high': return 4096
+    case 'xhigh': return 6144
+    case 'max': return 8192
+    default: return 1024
+  }
+}
+
+/** Build one live reasoning probe request aligned with pi-ai 1.10 wire conventions. */
+export function reasoningRequestSpec(baseURL, protocol, model, level, thinkingFormat = 'openai') {
+  const isOff = level === 'off'
+  if (protocol === 'openai-completions') {
+    const body = {
+      model,
+      messages: [{ role: 'user', content: REASONING_PROBE_PROMPT }],
+      max_tokens: isOff ? 32 : 256,
+      stream: true,
+    }
+    let wireSummary = ''
+    if (thinkingFormat === 'deepseek' || thinkingFormat === 'ant-ling') {
+      if (isOff) {
+        body.thinking = { type: 'disabled' }
+        wireSummary = 'thinking.type=disabled'
+      } else {
+        body.thinking = { type: 'enabled' }
+        body.reasoning_effort = level
+        wireSummary = `thinking.type=enabled, reasoning_effort=${level}`
+      }
+    } else if (thinkingFormat === 'zai') {
+      if (isOff) {
+        body.thinking = { type: 'disabled' }
+        wireSummary = 'thinking.type=disabled'
+      } else {
+        body.thinking = { type: 'enabled', clear_thinking: false }
+        body.reasoning_effort = level
+        wireSummary = `thinking=enabled+keep, reasoning_effort=${level}`
+      }
+    } else if (thinkingFormat === 'openrouter') {
+      body.reasoning = { effort: isOff ? 'none' : level }
+      wireSummary = `reasoning.effort=${isOff ? 'none' : level}`
+    } else if (thinkingFormat === 'qwen') {
+      body.enable_thinking = !isOff
+      if (!isOff) body.reasoning_effort = level
+      wireSummary = isOff ? 'enable_thinking=false' : `enable_thinking=true, reasoning_effort=${level}`
+    } else if (thinkingFormat === 'qwen-chat-template' || thinkingFormat === 'chat-template') {
+      body.chat_template_kwargs = { enable_thinking: !isOff }
+      wireSummary = `chat_template_kwargs.enable_thinking=${String(!isOff)}`
+    } else if (thinkingFormat === 'together') {
+      body.reasoning = { enabled: !isOff }
+      if (!isOff) body.reasoning_effort = level
+      wireSummary = isOff ? 'reasoning.enabled=false' : `reasoning.enabled=true, reasoning_effort=${level}`
+    } else if (thinkingFormat === 'string-thinking') {
+      body.thinking = isOff ? 'none' : level
+      wireSummary = `thinking=${isOff ? 'none' : level}`
+    } else {
+      body.reasoning_effort = isOff ? 'none' : level
+      wireSummary = `reasoning_effort=${isOff ? 'none' : level}`
+    }
+    return { path: '/chat/completions', body, wireSummary }
+  }
+  if (protocol === 'openai-responses') {
+    const effort = isOff ? 'none' : level
+    return {
+      path: '/responses',
+      body: {
+        model,
+        input: REASONING_PROBE_PROMPT,
+        max_output_tokens: isOff ? 32 : 256,
+        reasoning: isOff ? { effort: 'none' } : { effort, summary: 'auto' },
+        stream: true,
+      },
+      wireSummary: `reasoning.effort=${effort}`,
+    }
+  }
+  if (protocol === 'google-generative-ai') {
+    const isGemini3 = /gemini-3/iu.test(model)
+    const thinkingConfig = isOff
+      ? { thinkingBudget: 0 }
+      : isGemini3
+        ? { includeThoughts: true, thinkingLevel: level.toUpperCase() }
+        : { includeThoughts: true, thinkingBudget: googleBudgetForLevel(level) }
+    const wireSummary = isOff
+      ? 'thinkingBudget=0'
+      : isGemini3 ? `thinkingLevel=${level.toUpperCase()}` : `thinkingBudget=${googleBudgetForLevel(level)}`
+    return {
+      path: googleGenAiStreamPath(model),
+      body: {
+        contents: [{ role: 'user', parts: [{ text: REASONING_PROBE_PROMPT }] }],
+        generationConfig: {
+          maxOutputTokens: isOff ? 32 : 256,
+          thinkingConfig,
+        },
+      },
+      wireSummary,
+    }
+  }
+  // anthropic-messages
+  if (isOff) {
+    return {
+      path: anthropicMessagesPath(baseURL),
+      body: {
+        model,
+        max_tokens: 32,
+        messages: [{ role: 'user', content: REASONING_PROBE_PROMPT }],
+        stream: true,
+      },
+      wireSummary: 'no thinking block',
+    }
+  }
+  const budget = anthropicBudgetForLevel(level)
+  return {
+    path: anthropicMessagesPath(baseURL),
+    body: {
+      model,
+      max_tokens: budget + 256,
+      thinking: { type: 'enabled', budget_tokens: budget },
+      output_config: { effort: level },
+      messages: [{ role: 'user', content: REASONING_PROBE_PROMPT }],
+      stream: true,
+    },
+    wireSummary: `thinking.budget=${budget}, output_config.effort=${level}`,
+  }
+}
+
+async function probeSingleReasoningLevel(baseURL, protocol, model, apiKey, level, thinkingFormat) {
+  const { path, body, wireSummary } = reasoningRequestSpec(baseURL, protocol, model, level, thinkingFormat)
+  const outcome = await executeReasoningRequest(baseURL, path, protocol, apiKey, body)
+  return { level, wireSummary, ...outcome }
+}
+
+async function probeSingleReasoningFormat(baseURL, model, apiKey, format) {
+  const { path, body, wireSummary } = reasoningRequestSpec(baseURL, 'openai-completions', model, 'high', format)
+  const outcome = await executeReasoningRequest(baseURL, path, 'openai-completions', apiKey, body)
+  return { format, wireSummary, ...outcome }
+}
+
+async function executeReasoningRequest(baseURL, path, protocol, apiKey, body) {
+  const started = Date.now()
+  try {
+    const response = await fetch(`${baseURL.replace(/\/+$/u, '')}${path}`, {
+      method: 'POST',
+      headers: headersForProtocol(apiKey, protocol, true),
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(15_000),
+    })
+    const latencyMs = Math.max(0, Date.now() - started)
+    if (!response.ok) {
+      const error = await responseMessage(response, apiKey)
+      return {
+        accepted: false,
+        emittedReasoning: false,
+        emittedText: false,
+        httpStatus: response.status,
+        failure: classifyProtocolFailure(response.status, error),
+        error,
+        latencyMs,
+      }
+    }
+    const inspected = await inspectReasoningStream(response, protocol)
+    return {
+      accepted: true,
+      emittedReasoning: inspected.emittedReasoning,
+      emittedText: inspected.emittedText,
+      ...(inspected.reasoningField === undefined ? {} : { reasoningField: inspected.reasoningField }),
+      httpStatus: response.status,
+      latencyMs,
+    }
+  } catch (error) {
+    return {
+      accepted: false,
+      emittedReasoning: false,
+      emittedText: false,
+      failure: 'transport',
+      error: errorMessage(error, apiKey),
+      latencyMs: Math.max(0, Date.now() - started),
+    }
+  }
+}
+
+/** Inspect bounded SSE or JSON response body to detect emitted reasoning/thinking tokens. */
+async function inspectReasoningStream(response, protocol) {
+  const state = { emittedReasoning: false, emittedText: false, reasoningField: undefined }
+  if (!response.body || typeof response.body.getReader !== 'function') {
+    try {
+      const text = await response.text()
+      inspectReasoningText(text, protocol, state)
+    } catch { /* ignore read error after 200 */ }
+    return state
+  }
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let bytesRead = 0
+  try {
+    while (bytesRead < REASONING_PROBE_STREAM_LIMIT) {
+      const { value, done } = await reader.read()
+      if (done) break
+      bytesRead += value.byteLength
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split(/\r?\n/u)
+      buffer = lines.pop() ?? ''
+      for (const line of lines) {
+        inspectReasoningLine(line, protocol, state)
+      }
+      if (state.emittedReasoning && state.emittedText) break
+    }
+    if (buffer.trim() !== '') inspectReasoningText(buffer, protocol, state)
+  } catch {
+    // Stream aborted or ended after partial chunks; keep observed flags.
+  } finally {
+    void reader.cancel().catch(() => {})
+  }
+  return state
+}
+
+function inspectReasoningText(text, protocol, state) {
+  const trimmed = text.trim()
+  if (trimmed === '') return
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      inspectReasoningPayload(JSON.parse(trimmed), protocol, state)
+      return
+    } catch { /* fall through to line parsing */ }
+  }
+  for (const line of trimmed.split(/\r?\n/u)) inspectReasoningLine(line, protocol, state)
+}
+
+function inspectReasoningLine(line, protocol, state) {
+  const trimmed = line.trim()
+  if (trimmed === '' || trimmed.startsWith(':')) return
+  const payload = trimmed.startsWith('data:') ? trimmed.slice(5).trim() : trimmed
+  if (payload === '' || payload === '[DONE]' || !payload.startsWith('{') && !payload.startsWith('[')) return
+  try {
+    inspectReasoningPayload(JSON.parse(payload), protocol, state)
+  } catch { /* incomplete JSON fragment */ }
+}
+
+function inspectReasoningPayload(data, protocol, state) {
+  if (data === null || typeof data !== 'object') return
+  if (Array.isArray(data)) {
+    for (const item of data) inspectReasoningPayload(item, protocol, state)
+    return
+  }
+  if (protocol === 'openai-completions') {
+    const choices = Array.isArray(data.choices) ? data.choices : []
+    for (const choice of choices) {
+      if (choice === null || typeof choice !== 'object') continue
+      for (const container of [choice.delta, choice.message]) {
+        if (container === null || typeof container !== 'object') continue
+        for (const field of ['reasoning_content', 'reasoning', 'reasoning_text', 'thinking']) {
+          if (typeof container[field] === 'string' && container[field].trim() !== '') {
+            state.emittedReasoning = true
+            state.reasoningField ??= field
+          }
+        }
+        if (typeof container.content === 'string' && container.content !== '') {
+          if (/<think>|<thought>/iu.test(container.content)) {
+            state.emittedReasoning = true
+            state.reasoningField ??= '<think>'
+          } else if (container.content.trim() !== '') {
+            state.emittedText = true
+          }
+        }
+      }
+    }
+    if (typeof data.usage?.completion_tokens_details?.reasoning_tokens === 'number' && data.usage.completion_tokens_details.reasoning_tokens > 0) {
+      state.emittedReasoning = true
+      state.reasoningField ??= 'reasoning_tokens'
+    }
+    return
+  }
+  if (protocol === 'openai-responses') {
+    const type = typeof data.type === 'string' ? data.type : ''
+    if (type === 'response.reasoning_summary_text.delta' || type === 'response.reasoning_text.delta' || type === 'response.reasoning_summary_part.added') {
+      state.emittedReasoning = true
+      state.reasoningField ??= 'reasoning_summary'
+    }
+    if (data.item?.type === 'reasoning') {
+      state.emittedReasoning = true
+      state.reasoningField ??= 'reasoning'
+    }
+    if (type === 'response.output_text.delta' && typeof data.delta === 'string' && data.delta.trim() !== '') {
+      state.emittedText = true
+    }
+    const output = Array.isArray(data.output) ? data.output : Array.isArray(data.response?.output) ? data.response.output : []
+    for (const item of output) {
+      if (item?.type === 'reasoning') { state.emittedReasoning = true; state.reasoningField ??= 'reasoning' }
+      if (item?.type === 'message') state.emittedText = true
+    }
+    const reasoningTokens = data.usage?.output_tokens_details?.reasoning_tokens ?? data.response?.usage?.output_tokens_details?.reasoning_tokens
+    if (typeof reasoningTokens === 'number' && reasoningTokens > 0) {
+      state.emittedReasoning = true
+      state.reasoningField ??= 'reasoning_tokens'
+    }
+    return
+  }
+  if (protocol === 'anthropic-messages') {
+    if (data.content_block?.type === 'thinking' || data.delta?.type === 'thinking_delta' || (typeof data.delta?.thinking === 'string' && data.delta.thinking !== '')) {
+      state.emittedReasoning = true
+      state.reasoningField ??= 'thinking'
+    }
+    if (data.delta?.type === 'text_delta' && typeof data.delta.text === 'string' && data.delta.text.trim() !== '') {
+      state.emittedText = true
+    }
+    if (Array.isArray(data.content)) {
+      for (const block of data.content) {
+        if (block?.type === 'thinking') { state.emittedReasoning = true; state.reasoningField ??= 'thinking' }
+        if (block?.type === 'text' && typeof block.text === 'string' && block.text.trim() !== '') state.emittedText = true
+      }
+    }
+    return
+  }
+  if (protocol === 'google-generative-ai') {
+    const candidates = Array.isArray(data.candidates) ? data.candidates : []
+    for (const candidate of candidates) {
+      const parts = Array.isArray(candidate?.content?.parts) ? candidate.content.parts : []
+      for (const part of parts) {
+        if (part?.thought === true) {
+          state.emittedReasoning = true
+          state.reasoningField ??= 'thought'
+        } else if (typeof part?.text === 'string' && part.text.trim() !== '') {
+          state.emittedText = true
+        }
+      }
+    }
+    if (typeof data.usageMetadata?.thoughtsTokenCount === 'number' && data.usageMetadata.thoughtsTokenCount > 0) {
+      state.emittedReasoning = true
+      state.reasoningField ??= 'thoughtsTokenCount'
+    }
+  }
+}
+
 async function validateCredential(baseURL, protocol, model, runtimeApiKey, draftApiKey, credentialSource) {
   if (runtimeApiKey === undefined) {
     const draftResult = await validateModelRequest(baseURL, protocol, model, draftApiKey)
@@ -580,6 +1019,30 @@ function requireProbeProtocols(value) {
   }
   const unique = [...new Set(value.map(requireProtocol))]
   return unique
+}
+
+function requireReasoningFormat(value) {
+  if (typeof value !== 'string' || !REASONING_FORMATS.includes(value)) {
+    throw new Error('thinkingFormat is invalid')
+  }
+  return value
+}
+
+function requireReasoningFormats(value) {
+  if (!Array.isArray(value) || value.length === 0 || value.length > REASONING_FORMATS.length) {
+    throw new Error('formats must list one or more supported thinking formats')
+  }
+  return [...new Set(value.map(requireReasoningFormat))]
+}
+
+function requireReasoningLevels(value) {
+  if (!Array.isArray(value) || value.length === 0 || value.length > REASONING_LEVELS.length) {
+    throw new Error('levels must list one to seven reasoning levels')
+  }
+  return [...new Set(value.map(level => {
+    if (typeof level !== 'string' || !REASONING_LEVELS.includes(level)) throw new Error('reasoning level is invalid')
+    return level
+  }))]
 }
 
 function requireBatchProviders(value) {

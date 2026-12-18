@@ -162,11 +162,13 @@ interface RouteMenuProps {
   badges: Map<string, ModelBadges>
   pickLabel: string
   countLabel: string
+  editModelLabel: string
   onPick: (row: ModelRow, route: ModelChoice) => void
+  onEditRoute?: (route: ModelChoice) => void
 }
 
 /** Provider picker of a merged row: which of the model's routes to use. */
-function RouteMenu({ row, label, freeLaneName, badges, pickLabel, countLabel, onPick }: RouteMenuProps): JSX.Element {
+function RouteMenu({ row, label, freeLaneName, badges, pickLabel, countLabel, editModelLabel, onPick, onEditRoute }: RouteMenuProps): JSX.Element {
   const [open, setOpen] = useState(false)
   const anchorRef = useRef<HTMLButtonElement>(null)
   return (
@@ -186,7 +188,7 @@ function RouteMenu({ row, label, freeLaneName, badges, pickLabel, countLabel, on
         <small>+{row.routes.length - 1}</small>
         <span className="dmp-route-caret" aria-hidden="true">▾</span>
       </button>
-      <Popover open={open} anchorRef={anchorRef} onClose={() => setOpen(false)} width={340} align="right" className="dmp-route-menu" role="menu" label={pickLabel}>
+      <Popover open={open} anchorRef={anchorRef} onClose={() => setOpen(false)} width={356} align="right" className="dmp-route-menu" role="menu" label={pickLabel}>
         <div className="dmp-route-menu-head">{countLabel}</div>
         {row.routes.map(route => {
           const provider = route.choice.provider
@@ -195,31 +197,47 @@ function RouteMenu({ row, label, freeLaneName, badges, pickLabel, countLabel, on
           const routeBadge = badges.get(route.choice.key)
           // The raw id separates routes that share both a family and a provider name.
           const showId = modelFamilyKey(route.choice.model.id) !== row.family || row.routes.filter(item => (item.choice.provider.id === FREE_LANE_PROVIDER_ID ? freeLaneName : item.choice.provider.name) === name).length > 1
+          const editable = onEditRoute !== undefined && provider.id !== FREE_LANE_PROVIDER_ID
           return (
-            <button
-              key={route.choice.key}
-              type="button"
-              role="menuitemradio"
-              aria-checked={active}
-              className={`dmp-route-item${active ? ' is-active' : ''}`}
-              onClick={() => {
-                setOpen(false)
-                onPick(row, route.choice)
-              }}
-            >
-              <ProviderIcon id={providerMeta(provider.id).icon} label={name} size={15} colored />
-              <span className="dmp-route-item-copy">
-                <span className="dmp-route-item-name">{name}</span>
-                {showId && <code>{route.choice.model.id}</code>}
-              </span>
-              {routeBadge?.context !== undefined && (
-                <small className="dmp-route-item-cap">
-                  {formatTokenCount(routeBadge.context)}{routeBadge.output === undefined ? '' : ` → ${formatTokenCount(routeBadge.output)}`}
-                </small>
+            <div key={route.choice.key} className="dmp-route-row">
+              <button
+                type="button"
+                role="menuitemradio"
+                aria-checked={active}
+                className={`dmp-route-item${active ? ' is-active' : ''}`}
+                onClick={() => {
+                  setOpen(false)
+                  onPick(row, route.choice)
+                }}
+              >
+                <ProviderIcon id={providerMeta(provider.id).icon} label={name} size={15} colored />
+                <span className="dmp-route-item-copy">
+                  <span className="dmp-route-item-name">{name}</span>
+                  {showId && <code>{route.choice.model.id}</code>}
+                </span>
+                {routeBadge?.context !== undefined && (
+                  <small className="dmp-route-item-cap">
+                    {formatTokenCount(routeBadge.context)}{routeBadge.output === undefined ? '' : ` → ${formatTokenCount(routeBadge.output)}`}
+                  </small>
+                )}
+                {isFreeChoice(provider.id, route.choice.model.id) && <em className="dmp-pill is-free">FREE</em>}
+                <span className="dmp-route-item-check" aria-hidden="true">{active ? <Icon name="check" size={14} /> : null}</span>
+              </button>
+              {editable && (
+                <button
+                  type="button"
+                  className="dmp-route-edit"
+                  title={`${editModelLabel} · ${name} / ${route.choice.model.id}`}
+                  aria-label={`${editModelLabel}: ${name} / ${route.choice.model.id}`}
+                  onClick={() => {
+                    setOpen(false)
+                    onEditRoute(route.choice)
+                  }}
+                >
+                  <Icon name="edit" size={13} />
+                </button>
               )}
-              {isFreeChoice(provider.id, route.choice.model.id) && <em className="dmp-pill is-free">FREE</em>}
-              <span className="dmp-route-item-check" aria-hidden="true">{active ? <Icon name="check" size={14} /> : null}</span>
-            </button>
+            </div>
           )
         })}
       </Popover>
@@ -252,7 +270,9 @@ interface RowItemProps {
   onHover: () => void
   onChoose: () => void
   onPickRoute: (row: ModelRow, route: ModelChoice) => void
+  onEditModel?: (choice: ModelChoice) => void
   onToggleFavorite: () => void
+  editModelLabel: string
   addFavoriteLabel: string
   removeFavoriteLabel: string
 }
@@ -302,8 +322,20 @@ function RowItem(props: RowItemProps): JSX.Element {
         </span>
       </button>
       {props.showProvider && (row.routes.length > 1
-        ? <RouteMenu row={row} label={providerName} freeLaneName={props.freeLaneName} badges={badges} pickLabel={props.pickLabel} countLabel={props.countLabel} onPick={props.onPickRoute} />
+        ? <RouteMenu row={row} label={providerName} freeLaneName={props.freeLaneName} badges={badges} pickLabel={props.pickLabel} countLabel={props.countLabel} editModelLabel={props.editModelLabel} onPick={props.onPickRoute} onEditRoute={props.onEditModel} />
         : <span className="dmp-result-provider"><ProviderIcon id={providerMeta(primary.provider.id).icon} label={providerName} size={13} colored /><span>{providerName}</span></span>)}
+      {props.onEditModel !== undefined && primary.provider.id !== FREE_LANE_PROVIDER_ID && (
+        <button
+          type="button"
+          className="dmp-row-edit"
+          disabled={props.disabled}
+          title={`${props.editModelLabel} · ${providerName} / ${primary.model.id}`}
+          aria-label={`${props.editModelLabel}: ${primary.model.id}`}
+          onClick={() => props.onEditModel?.(primary)}
+        >
+          <Icon name="edit" size={14} />
+        </button>
+      )}
       <button
         type="button"
         className={`dmp-star${props.isFavorite ? ' is-favorite' : ''}`}
@@ -597,8 +629,8 @@ export function ModelPalette({ locked, available, directory, load, select, api, 
     return true
   }, [])
 
-  // Provider whose editor should open when the provider tab mounts next.
-  const [configTarget, setConfigTarget] = useState<string | null>(null)
+  // Provider (and optional model) whose editor should open when the provider tab mounts next.
+  const [configTarget, setConfigTarget] = useState<{ providerId: string; modelId?: string } | null>(null)
   const changeView = (next: ModelPaletteView): boolean => {
     if (next === view) return true
     // Switching away from the provider editor asks about unsaved edits first.
@@ -611,7 +643,14 @@ export function ModelPalette({ locked, available, directory, load, select, api, 
 
   /** Jump from a provider in the model list straight to its editor. */
   const openProviderConfig = (id: string) => {
-    setConfigTarget(id)
+    setConfigTarget({ providerId: id })
+    changeView('config')
+  }
+
+  /** Jump from any model row (favorites, recents, list, or quick profile) straight into its model editor modal. */
+  const openModelConfig = (targetProviderId: string, targetModelId: string) => {
+    if (targetProviderId === FREE_LANE_PROVIDER_ID) return
+    setConfigTarget({ providerId: targetProviderId, modelId: targetModelId })
     changeView('config')
   }
 
@@ -1254,6 +1293,7 @@ export function ModelPalette({ locked, available, directory, load, select, api, 
                       onHover={() => setCursor(position)}
                       onChoose={() => void activate(row.primary.selection)}
                       onPickRoute={pickRoute}
+                      onEditModel={choice => openModelConfig(choice.provider.id, choice.model.id)}
                       onToggleFavorite={() => {
                         if (isFavorite) {
                           const routeKeys = new Set(row.routes.map(route => route.choice.key))
@@ -1262,6 +1302,7 @@ export function ModelPalette({ locked, available, directory, load, select, api, 
                           setFavorites(toggleFavorite(favorites, row.primary.key))
                         }
                       }}
+                      editModelLabel={t('palette.editModel')}
                       addFavoriteLabel={t('favorite.add')}
                       removeFavoriteLabel={t('favorite.remove')}
                     />
@@ -1272,11 +1313,11 @@ export function ModelPalette({ locked, available, directory, load, select, api, 
                 </button>}
               </main> : view === 'quick' ? (
                 <QuickProfilesPanel profiles={quickProfiles} current={snapshot.current} choices={choices} busy={selectionDisabled}
-                  onChange={setQuickProfiles} onActivate={selection => void activate(selection)} onReload={load} t={t} />
+                  onChange={setQuickProfiles} onActivate={selection => void activate(selection)} onEditModel={openModelConfig} onReload={load} t={t} />
               ) : view === 'media' ? (
                 <MediaPanel t={t} />
               ) : view === 'config' ? (
-                <ConfigPanel api={api} isLoopback={isLoopback} initialProviderId={configTarget ?? undefined} onLeaveGuardChange={registerLeaveGuard} t={t} />
+                <ConfigPanel api={api} isLoopback={isLoopback} initialProviderId={configTarget?.providerId} initialModelId={configTarget?.modelId} onLeaveGuardChange={registerLeaveGuard} t={t} />
               ) : (
                 <RelayPanel onOpenConfig={() => changeView('config')} t={t} />
               )}
@@ -1291,6 +1332,18 @@ export function ModelPalette({ locked, available, directory, load, select, api, 
                   )}
                   <strong>{currentLabel}</strong>
                   {providerLabel !== undefined && <small>{providerLabel}</small>}
+                  {snapshot.current !== null && snapshot.current.provider !== FREE_LANE_PROVIDER_ID && (
+                    <button
+                      type="button"
+                      className="dmp-current-edit"
+                      disabled={selectionDisabled}
+                      title={`${t('palette.editCurrentModel')} · ${snapshot.current.provider} / ${snapshot.current.model}`}
+                      aria-label={t('palette.editCurrentModel')}
+                      onClick={() => { if (snapshot.current !== null) openModelConfig(snapshot.current.provider, snapshot.current.model) }}
+                    >
+                      <Icon name="edit" size={13} />
+                    </button>
+                  )}
                 </div>
                 {hasEffortControl && (
                   <EffortControl

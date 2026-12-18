@@ -5,6 +5,8 @@ import type {
 } from '@deepseek-ai/dsh-api-remotes/client'
 import {
   fetchOpenRouterFreeModels,
+  probeModelReasoningFormats,
+  probeModelReasoningLevels,
   probeProviderModelProtocols,
   probeProviderProtocols,
   resolveProviderModels,
@@ -18,6 +20,8 @@ import {
   type ModelProtocolProbeResult,
   type OpenRouterFreeModelCatalog,
   type ProtocolProbeResult,
+  type ReasoningFormatsProbeResponse,
+  type ReasoningLevelsProbeResponse,
   type WireProtocol,
 } from './config-api.ts'
 import { ProviderIcon, providerBrandColor } from './ProviderIcon.tsx'
@@ -95,6 +99,8 @@ interface ConfigPanelProps {
   isLoopback: boolean
   /** Provider opened first when the panel mounts (opened from the model list's rail). */
   initialProviderId?: string
+  /** Optional model id to open straight into the Model Editor modal when mounting. */
+  initialModelId?: string
   /** Parent navigation invokes the current guard before unmounting the editor. */
   onLeaveGuardChange?: (guard: (() => boolean) | null) => void
   t: (key: string, params?: Record<string, unknown>) => string
@@ -364,7 +370,7 @@ function isOpenRouterProfile(providerId: string, profile: Record<string, unknown
   return isOpenRouterRoute(providerId, profile)
 }
 
-export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardChange, t }: ConfigPanelProps) {
+export function ConfigPanel({ api, isLoopback, initialProviderId, initialModelId, onLeaveGuardChange, t }: ConfigPanelProps) {
   const [namespace, setNamespace] = useState<SettingsNamespaceView | null>(null)
   const [retryNamespace, setRetryNamespace] = useState<SettingsNamespaceView | null>(null)
   const [providerId, setProviderId] = useState('')
@@ -375,6 +381,7 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardCh
   const [retryBaselineSignature, setRetryBaselineSignature] = useState('')
   const [previousProviderId, setPreviousProviderId] = useState('')
   const [modelQuery, setModelQuery] = useState('')
+  const [modelFilter, setModelFilter] = useState<'all' | 'reasoning' | 'vision' | 'incomplete'>('all')
   const [credential, setCredential] = useState<CredentialInfo | null>(null)
   const [keyDraft, setKeyDraft] = useState('')
   const [keyVisible, setKeyVisible] = useState(false)
@@ -384,6 +391,17 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardCh
   const [protocolResults, setProtocolResults] = useState<ProtocolProbeResult[] | null>(null)
   const [modelProtocolResults, setModelProtocolResults] = useState<ModelProtocolProbeResult[] | null>(null)
   const [protocolScanProgress, setProtocolScanProgress] = useState<{ done: number; total: number } | null>(null)
+  const [reasoningLevelsProbe, setReasoningLevelsProbe] = useState<ReasoningLevelsProbeResponse | null>(null)
+  const [reasoningFormatsProbe, setReasoningFormatsProbe] = useState<ReasoningFormatsProbeResponse | null>(null)
+  const [reasoningProbeBusy, setReasoningProbeBusy] = useState<'levels' | 'formats' | null>(null)
+  const [modelQuickPing, setModelQuickPing] = useState<{ modelId: string; result: ApiKeyValidationResult } | null>(null)
+  const [modelPingBusy, setModelPingBusy] = useState(false)
+  const [copiedModelId, setCopiedModelId] = useState<string | null>(null)
+  const pendingInitialModelRef = useRef<{ providerId: string; modelId: string } | null>(
+    initialProviderId !== undefined && initialModelId !== undefined
+      ? { providerId: initialProviderId, modelId: initialModelId }
+      : null,
+  )
   const [narrowPane, setNarrowPane] = useState<'list' | 'detail'>('detail')
   const [protocolTestModelId, setProtocolTestModelId] = useState('')
   const [apiKeyValidation, setApiKeyValidation] = useState<ApiKeyValidationResult | null>(null)
@@ -417,11 +435,38 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardCh
   const isCatalogDraft = catalogTemplateOf(providerId.trim())?.catalog === true && explicitModels.length === 0
   const compatibilityRepair = useMemo(() => repairProviderCompatibility(draft), [draft])
   const deferredModelQuery = useDeferredValue(modelQuery)
+  const modelFilterCounts = useMemo(() => {
+    let reasoning = 0
+    let vision = 0
+    let incomplete = 0
+    for (const model of models) {
+      const efforts = reasoningEffortsValue(model)
+      if (efforts !== undefined && efforts !== false) reasoning += 1
+      if (inputMode(model) === 'text-image' || inputMode(model) === 'image') vision += 1
+      const hasContext = typeof model.contextWindow === 'number' && Number.isFinite(model.contextWindow) && model.contextWindow > 0
+      const hasOutput = typeof model.maxTokens === 'number' && Number.isFinite(model.maxTokens) && model.maxTokens > 0
+      if (!hasContext || !hasOutput) incomplete += 1
+    }
+    return { all: models.length, reasoning, vision, incomplete }
+  }, [models])
   const visibleModels = useMemo(() => {
     const query = deferredModelQuery.trim().toLocaleLowerCase()
-    return models.map((model, index) => ({ model, index })).filter(({ model }) => query === '' || [model.id, model.name]
-      .some(value => typeof value === 'string' && value.toLocaleLowerCase().includes(query)))
-  }, [deferredModelQuery, models])
+    return models.map((model, index) => ({ model, index })).filter(({ model }) => {
+      if (modelFilter === 'reasoning') {
+        const efforts = reasoningEffortsValue(model)
+        if (efforts === undefined || efforts === false) return false
+      } else if (modelFilter === 'vision') {
+        const mode = inputMode(model)
+        if (mode !== 'text-image' && mode !== 'image') return false
+      } else if (modelFilter === 'incomplete') {
+        const hasContext = typeof model.contextWindow === 'number' && Number.isFinite(model.contextWindow) && model.contextWindow > 0
+        const hasOutput = typeof model.maxTokens === 'number' && Number.isFinite(model.maxTokens) && model.maxTokens > 0
+        if (hasContext && hasOutput) return false
+      }
+      return query === '' || [model.id, model.name]
+        .some(value => typeof value === 'string' && value.toLocaleLowerCase().includes(query))
+    })
+  }, [deferredModelQuery, modelFilter, models])
   const { rendered: renderedModels, hidden: hiddenModels } = useMemo(
     () => applyModelRenderLimit(visibleModels, showAllModels),
     [showAllModels, visibleModels],
@@ -563,11 +608,15 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardCh
     setRetryBaselineSignature(requestRetrySignature(nextRetryDraft))
     setPreviousProviderId(id)
     setModelQuery('')
+    setModelFilter('all')
     setKeyDraft('')
     setKeyVisible(false)
     setManualPresets({})
     setProtocolResults(null)
     setModelProtocolResults(null)
+    setReasoningLevelsProbe(null)
+    setReasoningFormatsProbe(null)
+    setModelQuickPing(null)
     setProtocolTestModelId('')
     setApiKeyValidation(null)
     setOpenRouterFreeCatalog(null)
@@ -1380,6 +1429,138 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardCh
     setFeedback(t('config.protocolWholeGoogleApplied'))
   }
 
+  const removeUnsupportedScannedModels = () => {
+    if (modelProtocolResults === null) return
+    const unsupportedIds = new Set(modelProtocolResults.filter(result => result.classification === 'unsupported').map(result => result.model))
+    if (unsupportedIds.size === 0) return
+    if (!window.confirm(t('config.protocolRemoveUnsupportedConfirm', { count: unsupportedIds.size }))) return
+    const remaining = models.filter(model => !unsupportedIds.has(typeof model.id === 'string' ? model.id.trim() : ''))
+    setModels(remaining)
+    setModelProtocolResults(current => current === null ? null : current.filter(item => !unsupportedIds.has(item.model)))
+    setFeedback(t('config.protocolRemoveUnsupportedDone', { count: unsupportedIds.size }))
+  }
+
+  const probeReasoningLevelsFor = async (modelRecord: Record<string, unknown>, target: 'modal' | 'panel') => {
+    if (busy !== null || reasoningProbeBusy !== null) return
+    const baseURL = effectiveBaseURL
+    const apiProtocol = effectiveProtocol
+    const modelId = typeof modelRecord.id === 'string' ? modelRecord.id.trim() : ''
+    const setTargetError = target === 'modal' ? setModalError : setError
+    if (baseURL === '') { setTargetError(t('config.baseUrlRequired')); return }
+    if (!PROTOCOLS.includes(apiProtocol as WireProtocol)) { setTargetError(t('config.protocolRequired')); return }
+    if (!hasApiKey) { setTargetError(t('config.apiKeyValidationKeyRequired')); return }
+    if (modelId === '') { setTargetError(t('config.protocolProbeModelRequired')); return }
+    const thinkingFormat = typeof compatValue(modelRecord, 'thinkingFormat') === 'string'
+      ? String(compatValue(modelRecord, 'thinkingFormat'))
+      : undefined
+    if (!window.confirm(t('config.reasoningProbeConfirm', { model: modelId, count: REASONING_LEVELS.length }))) return
+    setReasoningProbeBusy('levels')
+    setTargetError(null)
+    if (target === 'panel') setFeedback(null)
+    try {
+      const result = await probeModelReasoningLevels({
+        baseURL,
+        protocol: apiProtocol as WireProtocol,
+        model: modelId,
+        credentialRef,
+        ...(thinkingFormat === undefined ? {} : { thinkingFormat }),
+        ...(keyDraft.trim() === '' ? {} : { apiKey: keyDraft.trim() }),
+      })
+      setReasoningLevelsProbe(result)
+      const observedCount = result.reasoningObservedLevels.length
+      const acceptedCount = result.supportedLevels.length
+      if (target === 'panel') {
+        setFeedback(acceptedCount === 0
+          ? t('config.reasoningProbeNone')
+          : t('config.reasoningProbeDone', { accepted: acceptedCount, observed: observedCount, canDisable: result.canDisable ? t('config.reasoningProbeYes') : t('config.reasoningProbeNo') }))
+      }
+    } catch (cause) {
+      setTargetError(messageOf(cause))
+    } finally {
+      setReasoningProbeBusy(null)
+    }
+  }
+
+  const probeReasoningFormatsFor = async (modelRecord: Record<string, unknown>, target: 'modal' | 'panel') => {
+    if (busy !== null || reasoningProbeBusy !== null) return
+    const baseURL = effectiveBaseURL
+    const apiProtocol = effectiveProtocol
+    const modelId = typeof modelRecord.id === 'string' ? modelRecord.id.trim() : ''
+    const setTargetError = target === 'modal' ? setModalError : setError
+    if (apiProtocol !== 'openai-completions') return
+    if (baseURL === '') { setTargetError(t('config.baseUrlRequired')); return }
+    if (!hasApiKey) { setTargetError(t('config.apiKeyValidationKeyRequired')); return }
+    if (modelId === '') { setTargetError(t('config.protocolProbeModelRequired')); return }
+    if (!window.confirm(t('config.reasoningDialectConfirm', { model: modelId, count: 6 }))) return
+    setReasoningProbeBusy('formats')
+    setTargetError(null)
+    try {
+      const result = await probeModelReasoningFormats({
+        baseURL,
+        model: modelId,
+        credentialRef,
+        ...(keyDraft.trim() === '' ? {} : { apiKey: keyDraft.trim() }),
+      })
+      setReasoningFormatsProbe(result)
+    } catch (cause) {
+      setTargetError(messageOf(cause))
+    } finally {
+      setReasoningProbeBusy(null)
+    }
+  }
+
+  const applyProbedReasoningLevels = (index: number) => {
+    if (reasoningLevelsProbe?.recommendedEfforts === undefined) return
+    const current = models[index]
+    if (current === undefined) return
+    const next = structuredClone(current)
+    next.reasoningEfforts = structuredClone(reasoningLevelsProbe.recommendedEfforts)
+    updateModel(index, next)
+    setFeedback(t('config.reasoningProbeApplied', { count: Object.keys(reasoningLevelsProbe.recommendedEfforts).length }))
+  }
+
+  const applyDetectedThinkingFormat = (index: number, format: string) => {
+    const current = models[index]
+    if (current === undefined) return
+    updateModel(index, setCompatField(current, 'thinkingFormat', format))
+    setReasoningLevelsProbe(null)
+    setFeedback(t('config.reasoningDialectApplied', { format }))
+  }
+
+  const quickTestModel = async (modelId: string) => {
+    const id = modelId.trim()
+    if (busy !== null || modelPingBusy || id === '') return
+    const baseURL = effectiveBaseURL
+    const apiProtocol = effectiveProtocol
+    if (baseURL === '') { setModalError(t('config.baseUrlRequired')); return }
+    if (!PROTOCOLS.includes(apiProtocol as WireProtocol)) { setModalError(t('config.protocolRequired')); return }
+    if (!hasApiKey) { setModalError(t('config.apiKeyValidationKeyRequired')); return }
+    setModelPingBusy(true)
+    setModalError(null)
+    try {
+      const result = await validateProviderApiKey({
+        baseURL,
+        credentialRef,
+        protocol: apiProtocol as WireProtocol,
+        model: id,
+        ...(keyDraft.trim() === '' ? {} : { apiKey: keyDraft.trim() }),
+      })
+      setModelQuickPing({ modelId: id, result })
+    } catch (cause) {
+      setModalError(messageOf(cause))
+    } finally {
+      setModelPingBusy(false)
+    }
+  }
+
+  const copyModelId = (id: string) => {
+    if (id === '') return
+    void navigator.clipboard?.writeText(id).then(() => {
+      setCopiedModelId(id)
+      window.setTimeout(() => setCopiedModelId(current => current === id ? null : current), 1600)
+    }).catch(() => {})
+  }
+
   const splitProtocols = async () => {
     if (namespace === null || retryNamespace === null || busy !== null || protocolSplitPreview === null) return
     const id = providerId.trim()
@@ -1798,11 +1979,30 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardCh
   const [batchMenuOpen, setBatchMenuOpen] = useState(false)
   const batchMenuRef = useRef<HTMLButtonElement>(null)
   const detailBodyRef = useRef<HTMLDivElement>(null)
-  // Selecting another provider (or starting a new one) lands on its connection form.
+  // Selecting another provider (or starting a new one) lands on its connection form,
+  // unless we are deep-linking straight to a specific model from the palette/favorites.
   useEffect(() => {
+    const pending = pendingInitialModelRef.current
+    if (!creating && pending !== null && pending.providerId === providerId) {
+      setDetailTab('models')
+      return
+    }
+    if (providerId !== '' && pending !== null && pending.providerId !== providerId) {
+      pendingInitialModelRef.current = null
+    }
     setDetailTab('connection')
     setEditingModelIndex(null)
   }, [providerId, creating])
+  // Open the requested model editor modal once the provider's model list is available.
+  useEffect(() => {
+    const pending = pendingInitialModelRef.current
+    if (creating || pending === null || pending.providerId !== providerId) return
+    const targetIndex = models.findIndex(model => typeof model.id === 'string' && model.id.trim() === pending.modelId)
+    if (targetIndex < 0) return
+    pendingInitialModelRef.current = null
+    setDetailTab('models')
+    setEditingModelIndex(targetIndex)
+  }, [creating, models, providerId])
   // The form opens at its top instead of at the scroll offset left by the previous provider.
   useEffect(() => {
     detailBodyRef.current?.scrollTo({ top: 0 })
@@ -1810,9 +2010,12 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardCh
   useEffect(() => {
     if (editingModelIndex !== null && editingModelIndex >= models.length) setEditingModelIndex(null)
   }, [editingModelIndex, models.length])
-  // Sync preset search text whenever a different model opens in the modal.
+  // Sync preset search text and clear per-model live probes whenever a different model opens in the modal.
   useEffect(() => {
     setModalError(null)
+    setReasoningLevelsProbe(null)
+    setReasoningFormatsProbe(null)
+    setModelQuickPing(null)
     if (editingModelIndex === null) {
       setPresetInput('')
       return
@@ -2126,9 +2329,58 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardCh
                       ? t('config.protocolScanningProgress', protocolScanProgress)
                       : busy === 'protocol-scan' ? t('config.protocolScanning') : t('config.protocolScan')}
                   </button>
+                  <button
+                    type="button"
+                    className="dmp-btn"
+                    disabled={busy !== null || reasoningProbeBusy !== null || protocolTestModel === undefined || !hasApiKey || !hasBaseURL || !PROTOCOLS.includes(effectiveProtocol as WireProtocol)}
+                    title={hasBaseURL ? t('config.reasoningProbeHint') : t('config.baseUrlRequired')}
+                    onClick={() => { if (protocolTestModel !== undefined) void probeReasoningLevelsFor(protocolTestModel, 'panel') }}
+                  >
+                    {reasoningProbeBusy === 'levels' ? t('config.reasoningProbing') : t('config.reasoningProbeShort')}
+                  </button>
                   {recommendedProtocol !== undefined && recommendedProtocol !== protocol && <button type="button" className="dmp-btn is-tinted" disabled={busy !== null} onClick={applyRecommendedProtocol}>{t('config.protocolApplyRecommended', { protocol: providerProtocolLabel(recommendedProtocol) })}</button>}
                 </div>
               </div>
+
+              {reasoningLevelsProbe !== null && editingModelIndex === null && (
+                <section className="dmp-card dmp-reasoning-probe-card" aria-label={t('config.reasoningProbeResultsTitle')}>
+                  <div className="dmp-card-head">
+                    <div>
+                      <strong>{t('config.reasoningProbeResultsTitle')} · {reasoningLevelsProbe.model}</strong>
+                      <span>{t('config.reasoningProbeSummary', {
+                        accepted: reasoningLevelsProbe.supportedLevels.length,
+                        observed: reasoningLevelsProbe.reasoningObservedLevels.length,
+                        canDisable: reasoningLevelsProbe.canDisable ? t('config.reasoningProbeYes') : t('config.reasoningProbeNo'),
+                      })}</span>
+                    </div>
+                    <div className="dmp-card-actions">
+                      {(() => {
+                        const targetIdx = models.findIndex(item => typeof item.id === 'string' && item.id.trim() === reasoningLevelsProbe.model)
+                        if (targetIdx < 0 || reasoningLevelsProbe.recommendedEfforts === undefined) return null
+                        return (
+                          <button type="button" className="dmp-btn is-primary" disabled={readOnly} onClick={() => applyProbedReasoningLevels(targetIdx)}>
+                            {t('config.reasoningProbeApply')}
+                          </button>
+                        )
+                      })()}
+                      <button type="button" className="dmp-btn" onClick={() => setReasoningLevelsProbe(null)}>{t('config.apiKeyBatchClose')}</button>
+                    </div>
+                  </div>
+                  <div className="dmp-probe-pills">
+                    {reasoningLevelsProbe.results.map(item => (
+                      <span
+                        key={item.level}
+                        className={`dmp-probe-pill${item.accepted ? (item.emittedReasoning ? ' is-reasoning' : ' is-ok') : ' is-error'}`}
+                        title={`${item.wireSummary}${item.reasoningField ? ` → ${item.reasoningField}` : ''}${item.error ? ` · ${item.error}` : ''}`}
+                      >
+                        <strong>{item.level}</strong>
+                        <em>{item.accepted ? (item.emittedReasoning ? t('config.reasoningProbeObserved') : t('config.reasoningProbeAccepted')) : `✗ ${item.httpStatus ?? ''}`}</em>
+                        {item.latencyMs !== undefined && <small>{item.latencyMs}ms</small>}
+                      </span>
+                    ))}
+                  </div>
+                </section>
+              )}
 
               {protocolResults !== null && (
                 <div className="dmp-result-list">
@@ -2156,6 +2408,7 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardCh
                       {modelProtocolSummary.completionsOnly === modelProtocolResults.length && <button type="button" className="dmp-btn" disabled={busy !== null} onClick={applyWholeRouteCompletions}>{t('config.protocolWholeCompletions')}</button>}
                       {modelProtocolSummary.anthropicOnly === modelProtocolResults.length && <button type="button" className="dmp-btn" disabled={busy !== null} onClick={applyWholeRouteAnthropic}>{t('config.protocolWholeAnthropic')}</button>}
                       {modelProtocolSummary.googleOnly === modelProtocolResults.length && <button type="button" className="dmp-btn" disabled={busy !== null} onClick={applyWholeRouteGoogle}>{t('config.protocolWholeGoogle')}</button>}
+                      {modelProtocolSummary.unsupported > 0 && <button type="button" className="dmp-btn is-danger-quiet" disabled={busy !== null || readOnly} onClick={removeUnsupportedScannedModels}>{t('config.protocolRemoveUnsupported', { count: modelProtocolSummary.unsupported })}</button>}
                     </div>
                   </div>
                   {protocolSplitPreview !== null && <p className="dmp-note">{t('config.protocolSplitPreview', {
@@ -2224,6 +2477,24 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardCh
                   <button type="button" role="menuitem" className="dmp-route-item" disabled={busy !== null || presetState === 'loading'} onClick={() => { setBatchMenuOpen(false); void refreshPresets() }}>{t('config.refreshPresets')}</button>
                 </Popover>
               </div>
+              <div className="dmp-chips dmp-model-filters" role="group" aria-label={t('config.modelFilterLabel')}>
+                {([
+                  ['all', t('config.modelFilterAll'), modelFilterCounts.all],
+                  ['reasoning', t('config.modelFilterReasoning'), modelFilterCounts.reasoning],
+                  ['vision', t('config.modelFilterVision'), modelFilterCounts.vision],
+                  ['incomplete', t('config.modelFilterIncomplete'), modelFilterCounts.incomplete],
+                ] as const).map(([filter, label, count]) => (
+                  <button
+                    key={filter}
+                    type="button"
+                    className={`dmp-chip${modelFilter === filter ? ' is-active' : ''}`}
+                    aria-pressed={modelFilter === filter}
+                    onClick={() => setModelFilter(filter)}
+                  >
+                    {label}<small>{count}</small>
+                  </button>
+                ))}
+              </div>
               <p className="dmp-note">
                 {t('config.modelsDescription')}
                 {presetStatusText === '' ? '' : ` ${presetStatusText}`}
@@ -2254,6 +2525,17 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardCh
                         </span>
                         <span className="dmp-model-edit-cue" aria-hidden="true"><Icon name="edit" size={13} /></span>
                       </button>
+                      {modelId !== '' && (
+                        <button
+                          type="button"
+                          className={`dmp-id-copy-btn${copiedModelId === modelId ? ' is-copied' : ''}`}
+                          title={copiedModelId === modelId ? t('config.modelIdCopied') : t('config.copyModelId')}
+                          aria-label={t('config.copyModelId')}
+                          onClick={() => copyModelId(modelId)}
+                        >
+                          {copiedModelId === modelId ? <Icon name="check" size={13} /> : 'ID'}
+                        </button>
+                      )}
                       <button type="button" className="dmp-icon-btn" disabled={busy !== null || readOnly} title={t('config.duplicateModel')} aria-label={t('config.duplicateModel')} onClick={() => duplicateModel(index)}><Icon name="copy" size={15} /></button>
                       <button type="button" className="dmp-icon-btn is-danger" disabled={busy !== null || readOnly} title={t('config.remove')} aria-label={t('config.remove')} onClick={() => removeModel(index)}><Icon name="trash" size={15} /></button>
                     </div>
@@ -2612,12 +2894,37 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardCh
 
             {modalError !== null && <div className="dmp-banner is-error" role="alert"><span>{modalError}</span><button type="button" onClick={() => setModalError(null)} aria-label={t('palette.close')}>×</button></div>}
 
-            <h4 className="dmp-section-title">{t('config.model')}</h4>
+            <h4 className="dmp-section-title">
+              {t('config.model')}
+              {modelQuickPing !== null && modelQuickPing.modelId === modelId && (
+                <span className={`dmp-pill ${modelQuickPing.result.status === 'valid' ? 'is-free' : 'is-danger'}`} title={modelQuickPing.result.message}>
+                  {modelQuickPing.result.status === 'valid'
+                    ? `${t('config.modelQuickTestOk')}${modelQuickPing.result.latencyMs === undefined ? '' : ` · ${modelQuickPing.result.latencyMs}ms`}`
+                    : t('config.modelQuickTestFailed')}
+                </span>
+              )}
+            </h4>
             <div className="dmp-form">
               <label className="dmp-field dmp-span-2">
                 <span>{t('config.modelId')}</span>
-                <input className="is-mono" value={typeof model.id === 'string' ? model.id : ''} disabled={readOnly} spellCheck={false} onChange={event => updateModel(index, setOptionalString(model, 'id', event.currentTarget.value))} />
+                <span className="dmp-key-input">
+                  <input className="is-mono" value={typeof model.id === 'string' ? model.id : ''} disabled={readOnly} spellCheck={false} onChange={event => updateModel(index, setOptionalString(model, 'id', event.currentTarget.value))} />
+                  <button type="button" disabled={modelId === ''} onClick={() => copyModelId(modelId)} title={t('config.copyModelId')}>
+                    {copiedModelId === modelId ? t('config.modelIdCopied') : t('config.copyModelIdShort')}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy !== null || modelPingBusy || modelId === '' || !hasApiKey || !hasBaseURL || !PROTOCOLS.includes(effectiveProtocol as WireProtocol)}
+                    onClick={() => void quickTestModel(modelId)}
+                    title={t('config.modelQuickTestHint')}
+                  >
+                    {modelPingBusy ? t('config.modelQuickTesting') : t('config.modelQuickTest')}
+                  </button>
+                </span>
               </label>
+              {modelQuickPing !== null && modelQuickPing.modelId === modelId && modelQuickPing.result.status !== 'valid' && (
+                <div className="dmp-banner is-error dmp-span-2" role="status">{modelQuickPing.result.message}</div>
+              )}
               <label className="dmp-field dmp-span-2">
                 <span>{t('config.modelName')}</span>
                 <input value={typeof model.name === 'string' ? model.name : ''} disabled={readOnly} onChange={event => updateModel(index, setEditableString(model, 'name', event.currentTarget.value))} placeholder={t('config.optional')} />
@@ -2717,7 +3024,95 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardCh
               </label>
               <div className="dmp-field is-actions">
                 <button type="button" className="dmp-btn" disabled={readOnly} onClick={() => enableReasoningForModel(index)}>{t('config.reasoningEnableAll')}</button>
+                <button
+                  type="button"
+                  className="dmp-btn is-tinted"
+                  disabled={busy !== null || reasoningProbeBusy !== null || modelId === '' || !hasApiKey || !hasBaseURL || !PROTOCOLS.includes(effectiveProtocol as WireProtocol)}
+                  title={t('config.reasoningProbeHint')}
+                  onClick={() => void probeReasoningLevelsFor(model, 'modal')}
+                >
+                  {reasoningProbeBusy === 'levels' ? t('config.reasoningProbing') : t('config.reasoningProbe')}
+                </button>
+                {effectiveProtocol === 'openai-completions' && (
+                  <button
+                    type="button"
+                    className="dmp-btn"
+                    disabled={busy !== null || reasoningProbeBusy !== null || modelId === '' || !hasApiKey || !hasBaseURL}
+                    title={t('config.reasoningDialectHint')}
+                    onClick={() => void probeReasoningFormatsFor(model, 'modal')}
+                  >
+                    {reasoningProbeBusy === 'formats' ? t('config.reasoningDialectProbing') : t('config.reasoningDialectProbe')}
+                  </button>
+                )}
               </div>
+              {reasoningLevelsProbe !== null && reasoningLevelsProbe.model === modelId && (
+                <div className="dmp-card dmp-reasoning-probe-card dmp-span-2" role="status">
+                  <div className="dmp-card-head">
+                    <div>
+                      <strong>{t('config.reasoningProbeResultsTitle')}</strong>
+                      <span>{t('config.reasoningProbeSummary', {
+                        accepted: reasoningLevelsProbe.supportedLevels.length,
+                        observed: reasoningLevelsProbe.reasoningObservedLevels.length,
+                        canDisable: reasoningLevelsProbe.canDisable ? t('config.reasoningProbeYes') : t('config.reasoningProbeNo'),
+                      })}</span>
+                    </div>
+                    {reasoningLevelsProbe.recommendedEfforts !== undefined && (
+                      <button type="button" className="dmp-btn is-primary" disabled={readOnly} onClick={() => applyProbedReasoningLevels(index)}>
+                        {t('config.reasoningProbeApply')}
+                      </button>
+                    )}
+                  </div>
+                  <div className="dmp-probe-pills">
+                    {reasoningLevelsProbe.results.map(item => (
+                      <span
+                        key={item.level}
+                        className={`dmp-probe-pill${item.accepted ? (item.emittedReasoning ? ' is-reasoning' : ' is-ok') : ' is-error'}`}
+                        title={`${item.wireSummary}${item.reasoningField ? ` → ${item.reasoningField}` : ''}${item.error ? ` · ${item.error}` : ''}`}
+                      >
+                        <strong>{item.level}</strong>
+                        <em>{item.accepted ? (item.emittedReasoning ? t('config.reasoningProbeObserved') : t('config.reasoningProbeAccepted')) : `✗ ${item.httpStatus ?? ''}`}</em>
+                        {item.latencyMs !== undefined && <small>{item.latencyMs}ms</small>}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {reasoningFormatsProbe !== null && reasoningFormatsProbe.model === modelId && (
+                <div className="dmp-card dmp-reasoning-probe-card dmp-span-2" role="status">
+                  <div className="dmp-card-head">
+                    <div>
+                      <strong>{t('config.reasoningDialectResultsTitle')}</strong>
+                      <span>{reasoningFormatsProbe.recommendedFormat !== undefined
+                        ? t('config.reasoningDialectRecommended', { format: reasoningFormatsProbe.recommendedFormat })
+                        : t('config.reasoningDialectNone')}</span>
+                    </div>
+                    {reasoningFormatsProbe.recommendedFormat !== undefined && (
+                      <button type="button" className="dmp-btn is-primary" disabled={readOnly} onClick={() => applyDetectedThinkingFormat(index, reasoningFormatsProbe.recommendedFormat!)}>
+                        {t('config.reasoningDialectApply', { format: reasoningFormatsProbe.recommendedFormat })}
+                      </button>
+                    )}
+                  </div>
+                  <div className="dmp-probe-pills">
+                    {reasoningFormatsProbe.results.map(item => {
+                      const active = compatValue(model, 'thinkingFormat') === item.format
+                      return (
+                        <button
+                          key={item.format}
+                          type="button"
+                          className={`dmp-probe-pill is-clickable${item.accepted ? (item.emittedReasoning ? ' is-reasoning' : ' is-ok') : ' is-error'}${active ? ' is-active' : ''}`}
+                          disabled={readOnly || !item.accepted}
+                          title={`${item.wireSummary}${item.reasoningField ? ` → ${item.reasoningField}` : ''}${item.error ? ` · ${item.error}` : ''}`}
+                          onClick={() => applyDetectedThinkingFormat(index, item.format)}
+                        >
+                          <strong>{item.format}</strong>
+                          <em>{item.accepted ? (item.emittedReasoning ? `${t('config.reasoningProbeObserved')}${item.reasoningField ? ` (${item.reasoningField})` : ''}` : t('config.reasoningProbeAccepted')) : `✗ ${item.httpStatus ?? ''}`}</em>
+                          {item.latencyMs !== undefined && <small>{item.latencyMs}ms</small>}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
               {reasoningEfforts !== undefined && reasoningEfforts !== false && (
                 <div className="dmp-reasoning-grid dmp-span-2">
                   {REASONING_LEVELS.map(level => {

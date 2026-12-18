@@ -4157,6 +4157,204 @@ body[data-dsh-claude-style] .dmp-modal-overlay {
   }
 }
 
+/* Direct-to-edit action buttons, model filters, and live reasoning probe results */
+
+.dmp-row-edit,
+.dmp-current-edit,
+.dmp-route-edit {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--dmp-fg-3);
+  cursor: pointer;
+  transition: opacity 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+}
+
+.dmp-row-edit {
+  opacity: 0;
+}
+
+.dmp-result:hover .dmp-row-edit,
+.dmp-result.is-cursor .dmp-row-edit,
+.dmp-row-edit:focus-visible,
+.dmp-row-edit:hover {
+  opacity: 1;
+}
+
+.dmp-row-edit:hover:not(:disabled),
+.dmp-current-edit:hover:not(:disabled),
+.dmp-route-edit:hover:not(:disabled) {
+  background: var(--dmp-hover-strong);
+  color: var(--dmp-fg);
+}
+
+.dmp-row-edit:focus-visible,
+.dmp-current-edit:focus-visible,
+.dmp-route-edit:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--dmp-ring);
+}
+
+.dmp-current-edit {
+  width: 22px;
+  height: 22px;
+  margin-left: 2px;
+}
+
+.dmp-route-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dmp-route-row > .dmp-route-item {
+  flex: 1;
+  min-width: 0;
+}
+
+.dmp-route-edit {
+  opacity: 0.6;
+}
+
+.dmp-route-row:hover .dmp-route-edit,
+.dmp-route-edit:focus-visible {
+  opacity: 1;
+}
+
+.dmp-model-filters {
+  margin-bottom: 6px;
+}
+
+.dmp-id-copy-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  border: 1px solid var(--dmp-line);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--dmp-fg-3);
+  font-family: var(--dmp-mono);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+}
+
+.dmp-id-copy-btn:hover {
+  border-color: var(--dmp-line-strong);
+  background: var(--dmp-hover);
+  color: var(--dmp-fg);
+}
+
+.dmp-id-copy-btn.is-copied {
+  border-color: var(--dmp-ok);
+  background: var(--dmp-ok-soft);
+  color: var(--dmp-ok-text);
+}
+
+.dmp-reasoning-probe-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dmp-probe-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dmp-probe-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  border: 1px solid var(--dmp-line);
+  border-radius: 8px;
+  background: var(--dmp-bg-inset);
+  color: var(--dmp-fg-2);
+  font-size: 12px;
+  line-height: 1.25;
+}
+
+.dmp-probe-pill > strong {
+  font-family: var(--dmp-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--dmp-fg);
+}
+
+.dmp-probe-pill > em {
+  font-style: normal;
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.dmp-probe-pill > small {
+  color: var(--dmp-fg-3);
+  font-family: var(--dmp-mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dmp-probe-pill.is-reasoning {
+  border-color: var(--dmp-accent-line);
+  background: var(--dmp-accent-soft);
+  color: var(--dmp-accent-text);
+}
+
+.dmp-probe-pill.is-reasoning > strong {
+  color: var(--dmp-accent-text);
+}
+
+.dmp-probe-pill.is-ok {
+  border-color: color-mix(in srgb, var(--dmp-ok) 45%, transparent);
+  background: var(--dmp-ok-soft);
+  color: var(--dmp-ok-text);
+}
+
+.dmp-probe-pill.is-error {
+  border-color: var(--dmp-danger-line);
+  background: var(--dmp-danger-soft);
+  color: var(--dmp-danger-text, var(--dmp-danger));
+  opacity: 0.85;
+}
+
+.dmp-probe-pill.is-clickable {
+  cursor: pointer;
+  transition: border-color 0.12s ease, transform 0.1s ease, box-shadow 0.12s ease;
+}
+
+.dmp-probe-pill.is-clickable:hover:not(:disabled) {
+  border-color: var(--dmp-accent-line);
+  transform: translateY(-1px);
+}
+
+.dmp-probe-pill.is-clickable.is-active {
+  box-shadow: 0 0 0 2px var(--dmp-ring);
+}
+
+.dmp-probe-pill.is-clickable:disabled {
+  cursor: not-allowed;
+}
+
+@media (hover: none) {
+  .dmp-row-edit {
+    opacity: 0.75;
+  }
+}
+
 /* ------------------------------------------------------------- motion */
 
 @keyframes dmp-fade {
