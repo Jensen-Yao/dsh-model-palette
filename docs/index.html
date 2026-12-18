@@ -196,9 +196,9 @@
 <main id="top">
   <!-- HERO -->
   <section class="hero">
-    <span class="kicker reveal in"><span class="dot"></span>已发布 v0.26.0 · 全面适配 DSH 0.3 与四协议</span>
+    <span class="kicker reveal in"><span class="dot"></span>已发布 v0.26.0 · 推理模式实测 · 收藏直达编辑 · 全面适配 DSH 0.3</span>
     <h1 class="reveal in d1">模型切换，<em>一气呵成</em></h1>
-    <p class="lede reveal in d2">DeepSeek Harness 的全局模型命令面板：Alt+M 随处呼出，同一模型的多条线路合并成一行，供应商配置点谁就显示谁，推理档位在输入区下方滑一下就调好。</p>
+    <p class="lede reveal in d2">DeepSeek Harness 的全局模型命令面板：Alt+M 随处呼出，多线路合并、收藏一键直达编辑模型，支持四协议与上游推理档位/方言实测，滑块一拖即调推理深度。</p>
     <div class="tabs-strip reveal in d2" aria-label="面板的五个页签">
       <span>模型</span><span>供应商</span><span>媒体</span><span>中继</span><span>快捷</span>
     </div>
@@ -233,21 +233,21 @@
     <div class="grid">
       <div class="card reveal">
         <div class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg></div>
-        <h3>合并重复，一行一个模型</h3>
-        <p>同一模型在多个供应商的线路合并成一行，右侧显示当前线路和其余线路数，点开线路菜单可对比各路容量并切换记住。列表按厂商分组，模型名转成易读形式。</p>
-        <span class="tag">Merge duplicates</span>
+        <h3>合并重复 & 收藏直达编辑</h3>
+        <p>同一模型的多条供应商线路合并成一行，线路菜单可对比容量并记住选择；从收藏、最近、模型行、线路菜单或底栏当前模型均可一键直达该模型的编辑弹窗。</p>
+        <span class="tag">Merge · Jump to edit</span>
       </div>
       <div class="card reveal d1">
         <div class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16M13 9h5M13 13h5"/></svg></div>
-        <h3>供应商配置，点谁显示谁</h3>
-        <p>左栏列出全部供应商，右侧「连接 / 模型 / 高级」表单立刻出现。同模板多密钥自动编号，模型编辑支持即时预置检索，从模型页点「配置供应商」直达。</p>
-        <span class="tag">Master · detail</span>
+        <h3>四协议配置 & 单模型快测</h3>
+        <p>原生支持 Responses / Chat Completions / Anthropic / Google GenAI 四协议与 DSH 0.3；模型页支持能力快筛与 ID 复制，编辑弹窗内可直接快测连通与延迟。</p>
+        <span class="tag">4 protocols · Quick ping</span>
       </div>
       <div class="card reveal d2">
         <div class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><rect x="3" y="14" width="3.4" height="6" rx="1"/><rect x="8.2" y="10" width="3.4" height="10" rx="1"/><rect x="13.4" y="6" width="3.4" height="14" rx="1"/><rect x="18.6" y="2" width="3.4" height="18" rx="1" opacity=".35"/></svg></div>
-        <h3>滑块式推理档位</h3>
-        <p>输入区的档位胶囊显示档位文字，点开是带档位标签与按比例递增柱状图的滑块控件，贴近窗口底部自动翻到上方；只列出模型声明过的档位。</p>
-        <span class="tag">default → max</span>
+        <h3>上游推理模式实测 & 方言探测</h3>
+        <p>向四协议上游逐档实测 off → max，流式识别是否真实返回思考内容并一键填入；Chat Completions 支持自动探测 6 种 thinkingFormat 方言，配合底栏滑块即调即用。</p>
+        <span class="tag">Live reasoning probe</span>
       </div>
       <div class="card reveal">
         <div class="ico"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12v8H4v-8M2 7h20v5H2zM12 21V7M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/></svg></div>
@@ -292,7 +292,7 @@
   <section>
     <div class="stats reveal">
       <div class="stat"><b data-count="700">0</b><span>内置模型预置</span></div>
-      <div class="stat"><b data-count="226">0</b><span>自动化测试</span></div>
+      <div class="stat"><b data-count="230">0</b><span>自动化测试</span></div>
       <div class="stat"><b data-count="5">0</b><span>面板页签</span></div>
       <div class="stat"><b data-count="12">0</b><span>媒体生成工具</span></div>
     </div>

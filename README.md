@@ -47,6 +47,12 @@ Current release: [v0.26.0](https://github.com/Jensen-Yao/dsh-model-palette/relea
 
 The plugin supports DSH 0.3 (0.3.0-rc.1+, including `remote.models.catalog()`, Agent Team composer toggle, continuable subagent selection, and `pi-ai@1.10.0` built-in catalogs & compat switches) while retaining backwards compatibility with DSH 0.2 and 0.1. The bundled preset registry contains 700 vendor-verified entries (v7).
 
+### What's new in 0.26.0
+
+- **Live upstream reasoning mode & dialect probing**: test `off` → `max` reasoning levels live against any OpenAI Responses, Chat Completions, Anthropic Messages, or Google GenAI endpoint; bounded SSE inspection distinguishes HTTP acceptance from genuine thinking tokens (`reasoning_content`, `reasoning_summary`, `thinking_delta`, `part.thought`, `<think>`) and applies the verified `reasoningEfforts` map in one click. Chat Completions routes also auto-detect `compat.thinkingFormat` across six dialects (`openai` / `deepseek` / `openrouter` / `zai` / `qwen` / `qwen-chat-template`).
+- **One-click jump from Favorites / any model row to Edit Model**: click the edit icon on any model row (in Favorites, Recents, All Models, or provider views), inside multi-route menus, beside the footer current-model badge, or on Quick Profiles cards to open straight into that exact model's editor dialog.
+- **Daily workflow shortcuts**: single-model **Quick test** and **Copy ID** inside the model editor, **All / Reasoning / Vision / Missing caps** filter chips on the Models tab, and one-click removal of unsupported models after a 4-protocol scan.
+
 ### 0.24.0 rebuilds the whole panel
 
 - **Five tabs** — Models / Providers / Media / Relay / Quick — replace the tool entries that used to sit at the bottom of the left rail.
