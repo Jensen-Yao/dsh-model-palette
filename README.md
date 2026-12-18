@@ -6,7 +6,7 @@
   <p>
     <a href="https://github.com/Jensen-Yao/dsh-model-palette/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
     <a href="https://github.com/Jensen-Yao/dsh-model-palette/releases"><img src="https://img.shields.io/github/v/release/Jensen-Yao/dsh-model-palette?color=D97757" alt="Latest Release" /></a>
-    <a href="https://github.com/Jensen-Yao/dsh-model-palette/releases/tag/v0.25.0"><img src="https://img.shields.io/badge/version-0.25.0-D97757" alt="v0.25.0" /></a>
+    <a href="https://github.com/Jensen-Yao/dsh-model-palette/releases/tag/v0.25.1"><img src="https://img.shields.io/badge/version-0.25.1-D97757" alt="v0.25.1" /></a>
     <a href="https://jensen-yao.github.io/dsh-model-palette/"><img src="https://img.shields.io/badge/project-site-Claude%20style-7A8B6F" alt="Project site" /></a>
     <a href="https://github.com/Jensen-Yao/dsh-model-palette/blob/main/README.zh-CN.md"><img src="https://img.shields.io/badge/中文文档-available-07c160" alt="中文文档" /></a>
   </p>
@@ -43,7 +43,7 @@
 
 Project site: [jensen-yao.github.io/dsh-model-palette](https://jensen-yao.github.io/dsh-model-palette/)
 
-Current release: [v0.25.0](https://github.com/Jensen-Yao/dsh-model-palette/releases/tag/v0.25.0)
+Current release: [v0.25.1](https://github.com/Jensen-Yao/dsh-model-palette/releases/tag/v0.25.1)
 
 The plugin supports DSH 0.3 (0.3.0-rc.1+, including `remote.models.catalog()`, Agent Team composer toggle, continuable subagent selection, and `pi-ai@1.10.0` built-in catalogs & compat switches) while retaining backwards compatibility with DSH 0.2 and 0.1. The bundled preset registry contains 700 vendor-verified entries (v7).
 
@@ -226,7 +226,7 @@ Two panes: pick a provider on the left, edit it on the right:
 ### Install
 
 ```sh
-dsh plugin --profile web add github:Jensen-Yao/dsh-model-palette#v0.25.0
+dsh plugin --profile web add github:Jensen-Yao/dsh-model-palette#v0.25.1
 ```
 
 Restart `dsh web`, then press **<kbd>Alt+M</kbd>** or click the model trigger in the composer area.

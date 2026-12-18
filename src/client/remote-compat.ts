@@ -64,8 +64,20 @@ function settingsPathOps(ops: PaletteSettingsPathOp[]): SettingsPathOpView[] {
     : { op: 'set', path: [...op.path], value: jsonValue(op.value, `settings operation ${index} value`) })
 }
 
+export interface ModelsCatalogRemote {
+  catalog?: () => Promise<RemoteResult<unknown>>
+}
+
+export interface PaletteApiOptions {
+  /**
+   * Optional Cordis-injected or `ctx.get('remote.models')` bridge for DSH 0.3+.
+   * Reading an uninjected nested service directly off `ctx.remote` throws in Cordis 4.2.
+   */
+  getModelsRemote?: () => ModelsCatalogRemote | undefined
+}
+
 /** Adapt DSH alpha.3 positional Remote methods to the palette's request objects. */
-export function paletteApi(remote: ClientRemote): PaletteApi {
+export function paletteApi(remote: ClientRemote, options: PaletteApiOptions = {}): PaletteApi {
   return {
     settings: {
       describe: async () => ({ result: await remote.settings.describe() }),
@@ -95,16 +107,28 @@ export function paletteApi(remote: ClientRemote): PaletteApi {
       },
       models: async () => {
         // DSH 0.3.0 moved the global model catalog from remote.session.modelCatalog()
-        // to remote.models.catalog(); keep the 0.2 fallback so older hosts still work.
-        const catalogRemote = (remote as unknown as {
-          models?: { catalog?: () => Promise<RemoteResult<unknown>> }
-          session?: { modelCatalog?: () => Promise<RemoteResult<unknown>> }
-        })
-        if (typeof catalogRemote.models?.catalog === 'function') {
-          return { result: await catalogRemote.models.catalog() }
+        // to remote.models.catalog(); prefer an optional Cordis bridge so accessing
+        // `remote.models` never throws "cannot get property without inject" on 0.3,
+        // and fall back to remote.session.modelCatalog() on DSH 0.2.
+        let modelsRemote = options.getModelsRemote?.()
+        if (modelsRemote === undefined) {
+          try {
+            modelsRemote = (remote as unknown as { models?: ModelsCatalogRemote }).models
+          } catch {
+            modelsRemote = undefined
+          }
         }
-        if (typeof catalogRemote.session?.modelCatalog === 'function') {
-          return { result: await catalogRemote.session.modelCatalog() }
+        if (typeof modelsRemote?.catalog === 'function') {
+          return { result: await modelsRemote.catalog() }
+        }
+        let sessionRemote: { modelCatalog?: () => Promise<RemoteResult<unknown>> } | undefined
+        try {
+          sessionRemote = (remote as unknown as { session?: { modelCatalog?: () => Promise<RemoteResult<unknown>> } }).session
+        } catch {
+          sessionRemote = undefined
+        }
+        if (typeof sessionRemote?.modelCatalog === 'function') {
+          return { result: await sessionRemote.modelCatalog() }
         }
         return {
           result: {

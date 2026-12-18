@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.25.1 - 2026-12-18
+
+Hotfix for **DSH 0.3 (`0.3.0-rc.1` / `0.3.0-rc.2`) / Cordis 4.2** where opening configured providers in the Provider Configuration panel failed on strict nested service access.
+
+- **Fixed Cordis 4.2 uninjected `remote.models` crash**: bridged DSH 0.3's `remote.models` via optional `ctx.inject(['remote.models'], ...)` + `ctx.get('remote.models')` in `src/client/index.tsx` and passed it through `paletteApi(ctx.remote, { getModelsRemote })`, eliminating `Error: cannot get property "remote.models" without inject` when opening configured providers while retaining DSH 0.2 `remote.session.modelCatalog()` fallback.
+- **Fixed `remote.agentTeams` fallback**: replaced uninjected `ctx.remote.agentTeams` fallback with `ctx.get('remote.agentTeams')`.
+- **Hardened `ConfigPanel` loading & responsiveness**:
+  - Isolated `api.llm.models({})` during `ConfigPanel.load()` so a live catalog RPC error can never block loading and opening the user's configured providers.
+  - Stopped background online preset refresh (`refreshPresets`) from setting `busy = 'presets'`, preventing the provider list and form controls from locking during slow/offline GitHub fetches.
+  - Filtered invalid credential ref names and chunked batch `credentials.describe` calls to DSH's 64-ref cap (`MAX_DESCRIBE_REFS`).
+
 ## 0.25.0 - 2026-12-14
 
 Full **DeepSeek Harness 0.3.0-rc.1** & **`@earendil-works/pi-ai` 1.10.0** compatibility upgrade (retaining backwards compatibility with DSH 0.2.x).

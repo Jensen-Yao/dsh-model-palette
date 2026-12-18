@@ -1,7 +1,7 @@
 import type { ClientRemote, ConnectionHandle } from '@deepseek-ai/dsh-api-remotes/client'
 import { ModelPalette } from './ModelPalette.tsx'
 import { en, NS, zh } from './locales.ts'
-import { paletteApi } from './remote-compat.ts'
+import { paletteApi, type ModelsCatalogRemote } from './remote-compat.ts'
 import type { DirectoryStore, PaletteProps, Selection, SelectionOutcome } from './types.ts'
 import './style.css'
 
@@ -54,6 +54,8 @@ interface ClientContext {
   remote: ClientRemote
   effect(factory: () => () => void, label: string): void
   get(name: 'connection'): ConnectionHandle
+  get(name: 'remote.models'): ModelsCatalogRemote | undefined
+  get(name: 'remote.agentTeams'): AgentTeamsRemote | undefined
   inject(services: string[], callback: (scope: SlotRegistrationScope & { remote?: ClientRemote; effect?(factory: () => () => void, label: string): void }) => void): void
   slots: {
     inject(name: string, factory: () => () => void, label: string): void
@@ -68,11 +70,21 @@ export const inject = [
 export function apply(ctx: ClientContext): void {
   const connection = ctx.get('connection')
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-model-palette: dictionaries')
+  // Optional DSH 0.3 model catalog bridge: never blocks DSH 0.2 hosts, and avoids
+  // accessing uninjected `ctx.remote.models` which throws in Cordis 4.2.
+  let modelsRemote: ModelsCatalogRemote | undefined
+  ctx.inject(['remote.models'], (scope) => {
+    modelsRemote = (scope.remote as unknown as { models?: ModelsCatalogRemote } | undefined)?.models
+    scope.effect?.(() => () => { modelsRemote = undefined }, 'dsh-model-palette: models-catalog bridge')
+  })
   // Optional DSH 0.3 Agent Team bridge: never blocks hosts without dsh-agent-team.
   let agentTeams: AgentTeamsRemote | undefined
   ctx.inject(['remote.agentTeams'], (scope) => {
     agentTeams = (scope.remote as unknown as { agentTeams?: AgentTeamsRemote } | undefined)?.agentTeams
     scope.effect?.(() => () => { agentTeams = undefined }, 'dsh-model-palette: agent-team bridge')
+  })
+  const api = paletteApi(ctx.remote, {
+    getModelsRemote: () => modelsRemote ?? ctx.get('remote.models'),
   })
   ctx.inject(['slots', 'modelDirectories', 'sessions'], (scope) => {
     scope.slots.inject(
@@ -108,12 +120,12 @@ export function apply(ctx: ClientContext): void {
             },
             setTeamMode: isRootSession
               ? async (enabled: boolean) => {
-                const remote = agentTeams ?? (ctx.remote as unknown as { agentTeams?: AgentTeamsRemote }).agentTeams
+                const remote = agentTeams ?? ctx.get('remote.agentTeams')
                 if (typeof remote?.setEnabled !== 'function') return undefined
                 return remote.setEnabled(sessionId, enabled)
               }
               : undefined,
-            api: paletteApi(ctx.remote),
+            api,
             isLoopback: connection.isLoopback,
           }
         },

@@ -68,4 +68,48 @@ describe('paletteApi', () => {
       result: { ok: true, value: { groups: [{ id: 'meta', name: 'Meta', models: [] }] } },
     })
   })
+
+  it('uses getModelsRemote bridge without triggering Cordis 4.2 uninjected property throws on ctx.remote', async () => {
+    const modelsCatalog = vi.fn(async () => ({ ok: true as const, value: { groups: [{ id: 'openai', name: 'OpenAI', models: [] }] } }))
+    const strictCordisProxy = new Proxy({ session: {} }, {
+      get(target, prop) {
+        if (prop === 'models') throw new Error('cannot get property "remote.models" without inject')
+        return Reflect.get(target, prop)
+      },
+    })
+    const api = paletteApi(strictCordisProxy as never, {
+      getModelsRemote: () => ({ catalog: modelsCatalog }),
+    })
+
+    await expect(api.llm.models({})).resolves.toEqual({
+      result: { ok: true, value: { groups: [{ id: 'openai', name: 'OpenAI', models: [] }] } },
+    })
+    expect(modelsCatalog).toHaveBeenCalledTimes(1)
+  })
+
+  it('catches Cordis 4.2 uninjected remote.models throws and falls back cleanly to session.modelCatalog() or UNAVAILABLE', async () => {
+    const sessionCatalog = vi.fn(async () => ({ ok: true, value: { groups: [{ id: 'legacy', name: 'Legacy', models: [] }] } }))
+    const strictWithLegacy = new Proxy({ session: { modelCatalog: sessionCatalog } }, {
+      get(target, prop) {
+        if (prop === 'models') throw new Error('cannot get property "remote.models" without inject')
+        return Reflect.get(target, prop)
+      },
+    })
+    const apiLegacy = paletteApi(strictWithLegacy as never, { getModelsRemote: () => undefined })
+    await expect(apiLegacy.llm.models({})).resolves.toEqual({
+      result: { ok: true, value: { groups: [{ id: 'legacy', name: 'Legacy', models: [] }] } },
+    })
+    expect(sessionCatalog).toHaveBeenCalledTimes(1)
+
+    const strictWithoutAny = new Proxy({ session: {} }, {
+      get(target, prop) {
+        if (prop === 'models') throw new Error('cannot get property "remote.models" without inject')
+        return Reflect.get(target, prop)
+      },
+    })
+    const apiUnavailable = paletteApi(strictWithoutAny as never, { getModelsRemote: () => undefined })
+    await expect(apiUnavailable.llm.models({})).resolves.toMatchObject({
+      result: { ok: false, error: { code: 'UNAVAILABLE' } },
+    })
+  })
 })

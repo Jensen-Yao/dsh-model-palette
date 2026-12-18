@@ -595,27 +595,31 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardCh
     setFreeSyncInfo(freeSyncStates(retryNamespace?.value)[providerId])
   }, [creating, providerId, retryNamespace])
 
-  // One describe call resolves the key status for every provider card badge.
+  // Batch credential status checks (chunked to DSH's 64-ref cap, skipping invalid refs).
   useEffect(() => {
     if (namespace === null) return
     const currentProfiles = providerProfiles(namespace.user ?? namespace.value)
     const refs = [...new Set(Object.values(currentProfiles).flatMap(profile => {
-      const ref = stringField(profile, 'apiKeyEnv')
-      return ref === '' ? [] : [ref]
+      const ref = stringField(profile, 'apiKeyEnv').trim()
+      return ref !== '' && CREDENTIAL_REF_PATTERN.test(ref) ? [ref] : []
     }))]
     if (refs.length === 0) {
       setCredentialStatus({})
       return
     }
     let cancelled = false
-    void api.credentials.describe({ refs }).then(response => {
-      if (cancelled || !response.result.ok) return
+    void (async () => {
       const next: Record<string, 'configured' | 'missing' | 'unknown'> = {}
-      for (const [ref, info] of Object.entries(response.result.value.credentials)) {
-        next[ref] = info?.configured === true ? 'configured' : 'missing'
+      for (let offset = 0; offset < refs.length; offset += 64) {
+        if (cancelled) return
+        const response = await api.credentials.describe({ refs: refs.slice(offset, offset + 64) })
+        if (cancelled || !response.result.ok) continue
+        for (const [ref, info] of Object.entries(response.result.value.credentials)) {
+          next[ref] = info?.configured === true ? 'configured' : 'missing'
+        }
       }
-      setCredentialStatus(next)
-    }).catch(() => {})
+      if (!cancelled) setCredentialStatus(next)
+    })().catch(() => {})
     return () => { cancelled = true }
   }, [api.credentials, namespace])
 
@@ -780,11 +784,20 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardCh
       if (view === undefined) throw new Error(t('config.namespaceMissing'))
       const nextRetryNamespace = settingsEntry(response.result.value.namespaces, RETRY_SETTINGS_NAMESPACE)
       if (nextRetryNamespace === undefined) throw new Error(t('config.retryNamespaceMissing'))
-      const catalogResponse = await api.llm.models({})
-      if (!catalogResponse.result.ok) throw new Error(catalogResponse.result.error.message)
+      let nextCatalogModels: Record<string, Record<string, unknown>[]> = {}
+      try {
+        const catalogResponse = await api.llm.models({})
+        if (catalogResponse.result.ok) {
+          nextCatalogModels = liveCatalogCandidates(catalogResponse.result.value)
+        } else {
+          console.warn('[dsh-model-palette] live catalog unavailable', catalogResponse.result.error.message)
+        }
+      } catch (cause) {
+        console.warn('[dsh-model-palette] live catalog unavailable', cause)
+      }
       setNamespace(view)
       setRetryNamespace(nextRetryNamespace)
-      setLiveCatalogModels(liveCatalogCandidates(catalogResponse.result.value))
+      setLiveCatalogModels(nextCatalogModels)
       const ids = Object.keys(providerProfiles(view.user ?? view.value)).sort((left, right) => left.localeCompare(right))
       const wanted = initialProviderId ?? ''
       const selected = ids.includes(providerId) ? providerId : ids.includes(wanted) ? wanted : ids[0]
@@ -814,15 +827,12 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardCh
 
   const refreshPresets = useCallback(async () => {
     setPresetState('loading')
-    setBusy(current => current ?? 'presets')
     try {
       setRegistry(await loadOnlinePresetRegistry())
       setPresetState('online')
     } catch {
       setRegistry(BUNDLED_PRESET_REGISTRY)
       setPresetState('error')
-    } finally {
-      setBusy(current => current === 'presets' ? null : current)
     }
   }, [])
 
@@ -2211,7 +2221,7 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, onLeaveGuardCh
                 <Popover open={batchMenuOpen} anchorRef={batchMenuRef} onClose={() => setBatchMenuOpen(false)} width={232} align="right" role="menu" className="dmp-route-menu" label={t('config.batchActions')}>
                   <button type="button" role="menuitem" className="dmp-route-item" disabled={busy !== null || models.length === 0} onClick={() => { setBatchMenuOpen(false); autoApplyPresets() }}>{t('config.autoPreset')}</button>
                   <button type="button" role="menuitem" className="dmp-route-item" disabled={busy !== null || models.length === 0} onClick={() => { setBatchMenuOpen(false); enableReasoningForProvider() }}>{t('config.reasoningProviderEnable')}</button>
-                  <button type="button" role="menuitem" className="dmp-route-item" disabled={busy !== null} onClick={() => { setBatchMenuOpen(false); void refreshPresets() }}>{t('config.refreshPresets')}</button>
+                  <button type="button" role="menuitem" className="dmp-route-item" disabled={busy !== null || presetState === 'loading'} onClick={() => { setBatchMenuOpen(false); void refreshPresets() }}>{t('config.refreshPresets')}</button>
                 </Popover>
               </div>
               <p className="dmp-note">
