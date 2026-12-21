@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.26.1 - 2026-12-21
+
+Protocol changes now move the **Base URL with them** on hosts that serve
+different wire protocols under different paths. Previously, branching or
+switching a DeepSeek route to Anthropic Messages kept `https://api.deepseek.com`
+— the Anthropic dialect only answers under `/anthropic`, so every request
+returned 404 with a perfectly valid key (this bit `deepseeknnn` first, then
+`deepseeklll` and `deepseekxxx`).
+
+- `sanitizeProviderCompatForProtocol` now also rewrites `baseURL` through the
+  new `baseURLForProtocol` helper; the protocol switcher, "clone as sibling
+  protocol", and the whole-route scan actions all go through it.
+- Known prefix-split hosts: `api.deepseek.com` (`/anthropic` for Anthropic
+  Messages, root for the OpenAI dialects) and `api.minimax.io` /
+  `api.minimaxi.com` (`/anthropic` ↔ `/v1`). Unknown hosts and unrecognized
+  paths are left untouched, and same-protocol sanitizing keeps the user's exact
+  URL spelling so unrelated saves stay clean.
+- The panel says so: every protocol feedback that moved the URL appends
+  `config.protocolUrlAdjusted` (zh + en) with the new address.
+
 ## 0.26.0 - 2026-12-18
 
 Live **upstream reasoning mode probing**, **one-click jump from Favorites / model rows straight to Edit Model**, and daily workflow upgrades across all four DSH wire protocols.

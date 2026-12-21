@@ -1255,19 +1255,28 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, initialModelId
     setFeedback(t('config.reasoningModelApplied'))
   }
 
+  /** Append a note when a protocol change moved the base URL to the host's other endpoint path. */
+  const protocolUrlNote = (before: Record<string, unknown>, after: Record<string, unknown>, nextApi: string): string => {
+    const from = stringField(before, 'baseURL').trim()
+    const to = stringField(after, 'baseURL').trim()
+    if (from === '' || to === '' || from === to) return ''
+    return ` ${t('config.protocolUrlAdjusted', { url: to, protocol: providerProtocolLabel(nextApi) || nextApi })}`
+  }
+
   const switchProtocol = (nextApi: string) => {
     if (readOnly || nextApi === protocol) return
     const updated = setOptionalString(draft, 'api', nextApi)
     const sanitized = nextApi === '' ? { profile: updated, stripped: 0 } : sanitizeProviderCompatForProtocol(updated, nextApi)
+    const note = protocolUrlNote(draft, sanitized.profile, nextApi)
     setDraft(sanitized.profile)
     setProtocolResults(null)
     setModelProtocolResults(null)
     setApiKeyValidation(null)
     setError(null)
     if (sanitized.stripped > 0) {
-      setFeedback(t('config.protocolSwitchedCleaned', { protocol: providerProtocolLabel(nextApi) || nextApi, count: sanitized.stripped }))
+      setFeedback(t('config.protocolSwitchedCleaned', { protocol: providerProtocolLabel(nextApi) || nextApi, count: sanitized.stripped }) + note)
     } else if (nextApi !== '') {
-      setFeedback(t('config.protocolApplied', { protocol: nextApi }))
+      setFeedback(t('config.protocolApplied', { protocol: nextApi }) + note)
     }
   }
 
@@ -1283,6 +1292,7 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, initialModelId
     const rawName = stringField(draft, 'displayName') || providerMeta(sourceId, draft).brandName || sourceId
     const cleanName = rawName.replace(/\s+(?:Responses|Completions|Chat|Anthropic|Messages|GenAI|Google)$/iu, '').trim() || rawName
     sanitized.displayName = `${cleanName} ${providerProtocolLabel(targetProtocol)}`
+    const note = protocolUrlNote(draft, sanitized, targetProtocol)
     setPreviousProviderId(creating ? previousProviderId : providerId)
     setCreating(true)
     setProviderId(branchId)
@@ -1299,7 +1309,7 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, initialModelId
     setOpenRouterFreeCatalog(null)
     setError(null)
     setNarrowPane('detail')
-    setFeedback(t('config.protocolBranchCreated', { protocol: providerProtocolLabel(targetProtocol), id: branchId }))
+    setFeedback(t('config.protocolBranchCreated', { protocol: providerProtocolLabel(targetProtocol), id: branchId }) + note)
     void describeCredential(credentialRef).catch(() => {})
   }
 
@@ -1405,10 +1415,11 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, initialModelId
     const profile: Record<string, unknown> = { ...materializeProviderModels(draft, models), api: 'openai-completions' }
     const sanitized = sanitizeProviderCompatForProtocol(profile, 'openai-completions').profile
     sanitized.models = models.map(model => applyReasoningDispatchDefaults(providerId || 'provider', sanitized, model))
-    setDraft(repairProviderCompatibility(sanitized).profile)
+    const repaired = repairProviderCompatibility(sanitized).profile
+    setDraft(repaired)
     setProtocolResults(null)
     setApiKeyValidation(null)
-    setFeedback(t('config.protocolWholeCompletionsApplied'))
+    setFeedback(t('config.protocolWholeCompletionsApplied') + protocolUrlNote(draft, repaired, 'openai-completions'))
   }
 
   const applyWholeRouteAnthropic = () => {
@@ -1417,7 +1428,7 @@ export function ConfigPanel({ api, isLoopback, initialProviderId, initialModelId
     setDraft(sanitized)
     setProtocolResults(null)
     setApiKeyValidation(null)
-    setFeedback(t('config.protocolWholeAnthropicApplied'))
+    setFeedback(t('config.protocolWholeAnthropicApplied') + protocolUrlNote(draft, sanitized, 'anthropic-messages'))
   }
 
   const applyWholeRouteGoogle = () => {

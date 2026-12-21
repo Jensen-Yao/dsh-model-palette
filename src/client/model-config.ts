@@ -619,7 +619,45 @@ export function sanitizeProviderCompatForProtocol(
       if (isRecord(value)) prune(value)
     }
   }
+  if (typeof next.baseURL === 'string') {
+    const moved = baseURLForProtocol(next.baseURL, nextApi)
+    if (moved !== next.baseURL) next.baseURL = moved
+  }
   return { profile: next, stripped }
+}
+
+/**
+ * Hosts that serve different wire protocols under different path prefixes: the
+ * Anthropic dialect of api.deepseek.com answers under /anthropic and MiniMax
+ * serves Anthropic under /anthropic but OpenAI under /v1. Switching protocols
+ * without moving the URL sends every request to a 404, so the panel rewrites
+ * it. Unknown hosts and paths we do not recognize are returned unchanged.
+ */
+const PROTOCOL_PATH_PREFIXES: Record<string, Partial<Record<string, string>>> = {
+  'api.deepseek.com': { 'anthropic-messages': '/anthropic' },
+  'api.minimax.io': { 'anthropic-messages': '/anthropic', 'openai-completions': '/v1' },
+  'api.minimaxi.com': { 'anthropic-messages': '/anthropic', 'openai-completions': '/v1' },
+}
+
+/** Rewrite a base URL for the target wire protocol on prefix-split hosts. */
+export function baseURLForProtocol(baseURL: string, nextApi: string): string {
+  const text = String(baseURL ?? '').trim()
+  if (!/^https?:\/\//iu.test(text)) return text
+  let url: URL
+  try {
+    url = new URL(text)
+  } catch {
+    return text
+  }
+  const table = PROTOCOL_PATH_PREFIXES[url.hostname.toLocaleLowerCase()]
+  if (table === undefined) return text
+  const prefixes = new Set(Object.values(table).filter((value): value is string => value !== undefined))
+  const rest = url.pathname.replace(/\/+$/u, '')
+  // A path that is not exactly one of the known prefixes is a setup we do not understand.
+  if (rest !== '' && !prefixes.has(rest)) return text
+  const moved = `${url.origin}${table[nextApi] ?? ''}`
+  if (moved.replace(/\/+$/u, '') === text.replace(/\/+$/u, '')) return text
+  return moved
 }
 
 const PROTOCOL_SUFFIX: Record<'openai-responses' | 'openai-completions' | 'anthropic-messages' | 'google-generative-ai', string> = {

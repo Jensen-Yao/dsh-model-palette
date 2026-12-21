@@ -6,6 +6,7 @@ import {
   applyReasoningDispatchDefaults,
   applyUniversalReasoningDefaults,
   applyUniversalReasoningToProvider,
+  baseURLForProtocol,
   deriveCredentialRef,
   duplicateModelIds,
   duplicateModelTemplate,
@@ -468,5 +469,32 @@ describe('free-model reasoning prefill', () => {
     expect(nextProtocolRouteId('bankofai-completions', 'anthropic-messages', ['bankofai-completions', 'bankofai-anthropic'])).toBe('bankofai-anthropic-2')
     expect(nextProtocolRouteId('bankofai-responses', 'google-generative-ai', ['bankofai-responses'])).toBe('bankofai-google')
     expect(nextProtocolRouteId('bankofai-google', 'openai-completions', ['bankofai-google'])).toBe('bankofai-completions')
+  })
+
+  it('moves the base URL with the protocol on hosts that split endpoints by path', () => {
+    // api.deepseek.com serves the Anthropic dialect under /anthropic only.
+    expect(baseURLForProtocol('https://api.deepseek.com', 'anthropic-messages')).toBe('https://api.deepseek.com/anthropic')
+    expect(baseURLForProtocol('https://api.deepseek.com/', 'anthropic-messages')).toBe('https://api.deepseek.com/anthropic')
+    expect(baseURLForProtocol('https://api.deepseek.com/anthropic', 'openai-completions')).toBe('https://api.deepseek.com')
+    expect(baseURLForProtocol('https://api.deepseek.com/anthropic', 'openai-responses')).toBe('https://api.deepseek.com')
+    // MiniMax serves Anthropic under /anthropic and OpenAI under /v1.
+    expect(baseURLForProtocol('https://api.minimax.io/anthropic', 'openai-completions')).toBe('https://api.minimax.io/v1')
+    expect(baseURLForProtocol('https://api.minimaxi.com', 'anthropic-messages')).toBe('https://api.minimaxi.com/anthropic')
+    expect(baseURLForProtocol('https://api.minimaxi.com/anthropic', 'openai-completions')).toBe('https://api.minimaxi.com/v1')
+    // Unknown hosts and unrecognized paths stay untouched.
+    expect(baseURLForProtocol('https://api.bankofai.io/v1', 'anthropic-messages')).toBe('https://api.bankofai.io/v1')
+    expect(baseURLForProtocol('https://api.deepseek.com/custom-path', 'anthropic-messages')).toBe('https://api.deepseek.com/custom-path')
+    expect(baseURLForProtocol('', 'anthropic-messages')).toBe('')
+    expect(baseURLForProtocol('not a url', 'anthropic-messages')).toBe('not a url')
+  })
+
+  it('rewrites the provider base URL when sanitizing for another protocol', () => {
+    const profile = { api: 'openai-completions', baseURL: 'https://api.deepseek.com', models: [{ id: 'deepseek-flash' }] }
+    const toAnth = sanitizeProviderCompatForProtocol(profile, 'anthropic-messages')
+    expect(toAnth.profile.baseURL).toBe('https://api.deepseek.com/anthropic')
+    const back = sanitizeProviderCompatForProtocol(toAnth.profile, 'openai-completions')
+    expect(back.profile.baseURL).toBe('https://api.deepseek.com')
+    // Same protocol keeps the user's exact spelling, so unrelated saves stay clean.
+    expect(sanitizeProviderCompatForProtocol(profile, 'openai-completions').profile.baseURL).toBe('https://api.deepseek.com')
   })
 })
