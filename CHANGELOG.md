@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.27.0 - 2026-12-29
+
+Declared support for DSH 0.4.0. No code changes were needed - 0.26.1 already
+runs on 0.4.0-rc.1; only the manifest ranges blocked the 0.4.0 final.
+
+- `engines.dsh` widened from `<0.4.0` to `<0.5.0`.
+- The four `@deepseek-ai/*` peer ranges now also accept `^0.4.0-alpha.0`.
+- React 18 and cordis `^4.2.0` peers already cover the 0.4.0 runtime.
+
 ## 0.26.1 - 2026-12-21
 
 Protocol changes now move the **Base URL with them** on hosts that serve
